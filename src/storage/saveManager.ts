@@ -1,0 +1,285 @@
+import { AbilityId, GameSettings, PlayerStats, SaveDataV1, UpgradeId } from '../types/game';
+
+const STORAGE_KEY = 'starfall_save_v1';
+const CURRENT_VERSION = 1;
+
+const ALL_UPGRADE_IDS: UpgradeId[] = [
+  'maxHealth',
+  'maxShield',
+  'weaponDamage',
+  'firingSpeed',
+  'moveSpeed',
+  'coinBonus',
+  'powerUpLuck'
+];
+
+const ALL_ABILITY_IDS: AbilityId[] = [
+  'doubleShot',
+  'laserCannon',
+  'energyShield',
+  'empBlast',
+  'overdrive',
+  'missileBarrage'
+];
+
+export function createDefaultSettings(): GameSettings {
+  return {
+    masterVolume: 0.75,
+    musicVolume: 0.55,
+    sfxVolume: 0.8,
+    musicEnabled: true,
+    screenShake: true,
+    particlesEnabled: true,
+    autoFire: true,
+    pixelScaleMode: 'sharp'
+  };
+}
+
+export function createDefaultStats(): PlayerStats {
+  return {
+    totalEnemiesDefeated: 0,
+    totalBossesDefeated: 0,
+    highestWave: 1,
+    totalCoinsEarned: 0,
+    totalRunsPlayed: 0,
+    totalPlaytimeSec: 0,
+    shipUsage: { vanguard: 1 },
+    abilityUsage: {
+      doubleShot: 0,
+      laserCannon: 0,
+      energyShield: 0,
+      empBlast: 0,
+      overdrive: 0,
+      missileBarrage: 0
+    }
+  };
+}
+
+export function createDefaultSave(): SaveDataV1 {
+  return {
+    version: CURRENT_VERSION,
+    coins: 150,
+    selectedShipId: 'vanguard',
+    unlockedShips: ['vanguard'],
+    upgrades: {
+      maxHealth: 0,
+      maxShield: 0,
+      weaponDamage: 0,
+      firingSpeed: 0,
+      moveSpeed: 0,
+      coinBonus: 0,
+      powerUpLuck: 0
+    },
+    unlockedAbilities: ['doubleShot'],
+    equippedAbilities: ['doubleShot'],
+    unlockedCosmetics: ['default_cyan'],
+    selectedCosmeticId: 'default_cyan',
+    stats: createDefaultStats(),
+    unlockedAchievements: [],
+    settings: createDefaultSettings()
+  };
+}
+
+function clampNonNegInt(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.floor(val));
+}
+
+function clampUnitFloat(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.min(1, Math.max(0, val));
+}
+
+function sanitizeSave(raw: unknown): SaveDataV1 {
+  const base = createDefaultSave();
+  if (!raw || typeof raw !== 'object') return base;
+
+  const obj = raw as Record<string, unknown>;
+  const coins = clampNonNegInt(obj.coins, base.coins);
+
+  const rawUnlockedShips = Array.isArray(obj.unlockedShips) ? obj.unlockedShips : base.unlockedShips;
+  const unlockedShips = Array.from(
+    new Set(
+      ['vanguard', ...rawUnlockedShips.filter((s): s is string => typeof s === 'string')]
+    )
+  );
+
+  const selectedShipId =
+    typeof obj.selectedShipId === 'string' && unlockedShips.includes(obj.selectedShipId)
+      ? obj.selectedShipId
+      : 'vanguard';
+
+  const rawUpgrades = (obj.upgrades && typeof obj.upgrades === 'object'
+    ? obj.upgrades
+    : {}) as Record<string, unknown>;
+  const upgrades = { ...base.upgrades };
+  for (const id of ALL_UPGRADE_IDS) {
+    upgrades[id] = clampNonNegInt(rawUpgrades[id], 0);
+  }
+
+  const rawUnlockedAbilities = Array.isArray(obj.unlockedAbilities)
+    ? obj.unlockedAbilities
+    : base.unlockedAbilities;
+  const unlockedAbilities = Array.from(
+    new Set(
+      rawUnlockedAbilities.filter(
+        (a): a is AbilityId => typeof a === 'string' && ALL_ABILITY_IDS.includes(a as AbilityId)
+      )
+    )
+  );
+  if (unlockedAbilities.length === 0) unlockedAbilities.push('doubleShot');
+
+  const rawEquipped = Array.isArray(obj.equippedAbilities)
+    ? obj.equippedAbilities
+    : base.equippedAbilities;
+  const equippedAbilities = Array.from(
+    new Set(
+      rawEquipped.filter(
+        (a): a is AbilityId =>
+          typeof a === 'string' &&
+          ALL_ABILITY_IDS.includes(a as AbilityId) &&
+          unlockedAbilities.includes(a as AbilityId)
+      )
+    )
+  ).slice(0, 3);
+
+  const rawCosmetics = Array.isArray(obj.unlockedCosmetics)
+    ? obj.unlockedCosmetics
+    : base.unlockedCosmetics;
+  const unlockedCosmetics = Array.from(
+    new Set(
+      ['default_cyan', ...rawCosmetics.filter((c): c is string => typeof c === 'string')]
+    )
+  );
+  const selectedCosmeticId =
+    typeof obj.selectedCosmeticId === 'string' && unlockedCosmetics.includes(obj.selectedCosmeticId)
+      ? obj.selectedCosmeticId
+      : 'default_cyan';
+
+  const rawStats = (obj.stats && typeof obj.stats === 'object'
+    ? obj.stats
+    : {}) as Record<string, unknown>;
+  const rawShipUsage = (rawStats.shipUsage && typeof rawStats.shipUsage === 'object'
+    ? rawStats.shipUsage
+    : {}) as Record<string, unknown>;
+  const shipUsage: Record<string, number> = { ...base.stats.shipUsage };
+  for (const [k, v] of Object.entries(rawShipUsage)) {
+    if (typeof k === 'string') shipUsage[k] = clampNonNegInt(v, 0);
+  }
+
+  const rawAbilityUsage = (rawStats.abilityUsage && typeof rawStats.abilityUsage === 'object'
+    ? rawStats.abilityUsage
+    : {}) as Record<string, unknown>;
+  const abilityUsage: Record<AbilityId, number> = { ...base.stats.abilityUsage };
+  for (const id of ALL_ABILITY_IDS) {
+    abilityUsage[id] = clampNonNegInt(rawAbilityUsage[id], 0);
+  }
+
+  const stats: PlayerStats = {
+    totalEnemiesDefeated: clampNonNegInt(rawStats.totalEnemiesDefeated, 0),
+    totalBossesDefeated: clampNonNegInt(rawStats.totalBossesDefeated, 0),
+    highestWave: Math.max(1, clampNonNegInt(rawStats.highestWave, 1)),
+    totalCoinsEarned: clampNonNegInt(rawStats.totalCoinsEarned, 0),
+    totalRunsPlayed: clampNonNegInt(rawStats.totalRunsPlayed, 0),
+    totalPlaytimeSec: clampNonNegInt(rawStats.totalPlaytimeSec, 0),
+    shipUsage,
+    abilityUsage
+  };
+
+  const unlockedAchievements = Array.isArray(obj.unlockedAchievements)
+    ? Array.from(new Set(obj.unlockedAchievements.filter((x): x is string => typeof x === 'string')))
+    : [];
+
+  const rawSettings = (obj.settings && typeof obj.settings === 'object'
+    ? obj.settings
+    : {}) as Record<string, unknown>;
+  const settings: GameSettings = {
+    masterVolume: clampUnitFloat(rawSettings.masterVolume, base.settings.masterVolume),
+    musicVolume: clampUnitFloat(rawSettings.musicVolume, base.settings.musicVolume),
+    sfxVolume: clampUnitFloat(rawSettings.sfxVolume, base.settings.sfxVolume),
+    musicEnabled:
+      typeof rawSettings.musicEnabled === 'boolean'
+        ? rawSettings.musicEnabled
+        : base.settings.musicEnabled,
+    screenShake:
+      typeof rawSettings.screenShake === 'boolean'
+        ? rawSettings.screenShake
+        : base.settings.screenShake,
+    particlesEnabled:
+      typeof rawSettings.particlesEnabled === 'boolean'
+        ? rawSettings.particlesEnabled
+        : base.settings.particlesEnabled,
+    autoFire:
+      typeof rawSettings.autoFire === 'boolean' ? rawSettings.autoFire : base.settings.autoFire,
+    pixelScaleMode:
+      rawSettings.pixelScaleMode === 'balanced' || rawSettings.pixelScaleMode === 'sharp'
+        ? rawSettings.pixelScaleMode
+        : base.settings.pixelScaleMode
+  };
+
+  return {
+    version: CURRENT_VERSION,
+    coins,
+    selectedShipId,
+    unlockedShips,
+    upgrades,
+    unlockedAbilities,
+    equippedAbilities,
+    unlockedCosmetics,
+    selectedCosmeticId,
+    stats,
+    unlockedAchievements,
+    settings
+  };
+}
+
+class SaveManager {
+  private state: SaveDataV1;
+
+  constructor() {
+    this.state = this.load();
+  }
+
+  public load(): SaveDataV1 {
+    try {
+      const rawStr = window.localStorage.getItem(STORAGE_KEY);
+      if (!rawStr) {
+        const fresh = createDefaultSave();
+        this.persist(fresh);
+        return fresh;
+      }
+      const parsed = JSON.parse(rawStr) as unknown;
+      const sanitized = sanitizeSave(parsed);
+      this.persist(sanitized);
+      return sanitized;
+    } catch {
+      const fallback = createDefaultSave();
+      this.persist(fallback);
+      return fallback;
+    }
+  }
+
+  public getState(): SaveDataV1 {
+    return this.state;
+  }
+
+  public persist(nextState?: SaveDataV1): void {
+    if (nextState) {
+      this.state = nextState;
+    }
+    this.state.version = CURRENT_VERSION;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Ignore storage quota errors in restricted browsing modes
+    }
+  }
+
+  public resetAll(): SaveDataV1 {
+    const fresh = createDefaultSave();
+    this.persist(fresh);
+    return fresh;
+  }
+}
+
+export const saveManager = new SaveManager();
