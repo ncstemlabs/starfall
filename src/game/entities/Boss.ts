@@ -52,7 +52,7 @@ export class Boss {
 
       if (this.patternStep === 0) {
         // Fan spread
-        const count = 5;
+        const count: number = 5;
         const spreadRad = 0.65;
         for (let i = 0; i < count; i++) {
           const t = count === 1 ? 0 : i / (count - 1) - 0.5;
