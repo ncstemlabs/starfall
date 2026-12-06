@@ -392,7 +392,7 @@ export class GameScene extends Phaser.Scene {
     this.player.sprite.y = Phaser.Math.Clamp(this.player.sprite.y, topLimit, bottomLimit);
   }
 
-  private updatePlayerWeapons(dtMs: number, autoFire: boolean): void {
+  private updatePlayerWeapons(_dtMs: number, autoFire: boolean): void {
     const manualFiring = Boolean(this.wasd?.SPACE.isDown || this.pointerActive);
     const shouldFire = autoFire || manualFiring;
     if (!shouldFire || this.player.fireCooldownMs > 0) return;
