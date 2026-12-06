@@ -25,7 +25,7 @@ const SECTOR_PALETTES: Record<
 };
 
 export class BackgroundRenderer {
-  private readonly scene: Phaser.Scene;
+  private readonly _scene: Phaser.Scene;
   private readonly width: number;
   private readonly height: number;
   private readonly bgRect: Phaser.GameObjects.Rectangle;
