@@ -192,8 +192,7 @@ export class GameScene extends Phaser.Scene {
       });
     }
   }
-
-  private setupInputs(): void {
+private setupInputs(): void {
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.wasd = {
@@ -210,16 +209,22 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      const targetEl = pointer.event instanceof Event ? (pointer.event.target as HTMLElement | null) : null;
+      if (targetEl && targetEl.closest('#ui-layer')) {
+        return;
+      }
       this.pointerActive = true;
       this.pointerTargetX = pointer.x;
       this.pointerTargetY = pointer.y;
     });
+
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
       if (this.pointerActive) {
         this.pointerTargetX = pointer.x;
         this.pointerTargetY = pointer.y;
       }
     });
+
     this.input.on('pointerup', () => {
       this.pointerActive = false;
       this.pointerTargetX = null;
@@ -952,8 +957,15 @@ export class GameScene extends Phaser.Scene {
     `;
 
     this.hudRoot.querySelectorAll<HTMLButtonElement>('.ability-btn').forEach((btn) => {
-      btn.onclick = () => {
-        const idx = Number(btn.dataset.slot);
+      const idx = Number(btn.dataset.slot);
+      btn.onpointerdown = (e) => {
+        e.stopPropagation();
+      };
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        this.pointerActive = false;
+        this.pointerTargetX = null;
+        this.pointerTargetY = null;
         this.triggerAbilitySlot(idx);
       };
     });
