@@ -536,18 +536,18 @@ export class HubController {
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-buy-upgrade]').forEach((btn) => {
       btn.onclick = () => {
-        const id = btn.dataset.buyUpgrade as keyof typeof saveManager.getState.prototype.upgrades | undefined;
+        const id = btn.dataset.buyUpgrade;
         if (!id) return;
         const upCfg = UPGRADES.find((u) => u.id === id);
         const state = saveManager.getState();
-        const curLv = state.upgrades[id] ?? 0;
+        const curLv = (state.upgrades as Record<string, number>)[id] ?? 0;
         if (!upCfg || curLv >= upCfg.maxLevel) return;
         if (upCfg.unlockWave && state.stats.highestWave < upCfg.unlockWave) return;
         const cost = getUpgradeCost(upCfg, curLv);
         if (state.coins < cost) return;
 
         state.coins -= cost;
-        state.upgrades[id] = curLv + 1;
+        (state.upgrades as Record<string, number>)[id] = curLv + 1;
         saveManager.persist(state);
         soundEngine.playPurchase();
         this.render();
