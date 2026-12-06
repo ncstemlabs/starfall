@@ -25,7 +25,6 @@ const SECTOR_PALETTES: Record<
 };
 
 export class BackgroundRenderer {
-  private readonly _scene: Phaser.Scene;
   private readonly width: number;
   private readonly height: number;
   private readonly bgRect: Phaser.GameObjects.Rectangle;
@@ -37,7 +36,6 @@ export class BackgroundRenderer {
   private currentTheme: SectorThemeId = 'deepSpace';
 
   constructor(scene: Phaser.Scene, width: number, height: number) {
-    this.scene = scene;
     this.width = width;
     this.height = height;
 
