@@ -6,6 +6,9 @@ import { HubScene } from './game/scenes/HubScene';
 import { saveManager } from './storage/saveManager';
 
 const initialState = saveManager.getState();
+const container = document.getElementById('game-container');
+const initW = Math.max(240, container?.clientWidth || Math.round(window.innerHeight * (9 / 16)));
+const initH = Math.max(400, container?.clientHeight || window.innerHeight);
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -14,15 +17,29 @@ const config: Phaser.Types.Core.GameConfig = {
   scale: {
     mode: Phaser.Scale.RESIZE,
     autoCenter: Phaser.Scale.CENTER_BOTH,
-    width: window.innerWidth,
-    height: window.innerHeight
+    width: initW,
+    height: initH
   },
   render: {
     pixelArt: initialState.settings.pixelScaleMode === 'sharp',
     antialias: initialState.settings.pixelScaleMode !== 'sharp',
     roundPixels: true
   },
+  input: {
+    activePointers: 3
+  },
   scene: [BootScene, HubScene, GameScene]
 };
 
-new Phaser.Game(config);
+const game = new Phaser.Game(config);
+
+if (container && typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => {
+    const w = Math.max(240, Math.round(container.clientWidth));
+    const h = Math.max(400, Math.round(container.clientHeight));
+    if (w > 0 && h > 0 && (game.scale.width !== w || game.scale.height !== h)) {
+      game.scale.resize(w, h);
+    }
+  });
+  ro.observe(container);
+}

@@ -1,4 +1,5 @@
 import { soundEngine } from '../audio/soundEngine';
+import { BALANCE } from '../config/balance';
 import { ABILITIES } from '../data/abilities';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { COSMETICS } from '../data/cosmetics';
@@ -6,8 +7,18 @@ import { SHIPS } from '../data/ships';
 import { UPGRADES, getUpgradeCost } from '../data/upgrades';
 import { saveManager } from '../storage/saveManager';
 import { AbilityId } from '../types/game';
+import { ABILITY_ICONS, UI_ICONS } from './icons';
 
 type HubTab = 'hangar' | 'garage' | 'upgrades' | 'abilities' | 'cosmetics' | 'stats' | 'settings';
+
+const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar'>, string> = {
+  garage: 'SHIP HANGAR',
+  upgrades: 'UPGRADES',
+  abilities: 'POWER-UPS',
+  cosmetics: 'PAINT BAY',
+  stats: 'RECORDS',
+  settings: 'OPTIONS'
+};
 
 export class HubController {
   private root: HTMLDivElement | null = null;
@@ -41,66 +52,197 @@ export class HubController {
     this.root = null;
   }
 
-  private render(): void {
+  private render(preserveScroll = true): void {
     if (!this.root) return;
+
+    const prevScrollPaneTop = preserveScroll
+      ? this.root.querySelector<HTMLElement>('.scroll-pane')?.scrollTop ?? 0
+      : 0;
+    const prevCompareTop = preserveScroll
+      ? this.root.querySelector<HTMLElement>('.compare-panel')?.scrollTop ?? 0
+      : 0;
+
     const state = saveManager.getState();
 
-    const navTabs: { id: HubTab; label: string }[] = [
-      { id: 'hangar', label: 'HANGAR' },
-      { id: 'garage', label: 'SHIP GARAGE' },
-      { id: 'upgrades', label: 'UPGRADES' },
-      { id: 'abilities', label: 'ABILITIES' },
-      { id: 'cosmetics', label: 'COSMETICS' },
-      { id: 'stats', label: 'STATISTICS' },
-      { id: 'settings', label: 'SETTINGS' }
-    ];
-
-    const navHtml = navTabs
-      .map(
-        (t) =>
-          `<button class="hub-tab-btn ${this.activeTab === t.id ? 'is-active' : ''}" data-tab="${t.id}">${t.label}</button>`
-      )
-      .join('');
-
-    this.root.innerHTML = `
-      <header class="hub-topbar">
-        <div class="brand-block">
-          <h1 class="game-title">STARFALL</h1>
-          <span class="brand-sub">ORBITAL COMMAND & HANGAR</span>
-        </div>
-        <div class="topbar-right">
+    if (this.activeTab === 'hangar') {
+      this.root.innerHTML = this.renderArcadeMainMenu();
+    } else {
+      const title = SUBSCREEN_TITLES[this.activeTab];
+      this.root.innerHTML = `
+        <header class="subscreen-header">
+          <button type="button" id="hub-back-btn" class="px-btn px-btn-back" aria-label="Back to Menu">
+            ${UI_ICONS.back}<span>MENU</span>
+          </button>
+          <h2 class="subscreen-title">${title}</h2>
           <div class="coin-counter" aria-label="Coin balance">
-            <span class="coin-dot"></span>
+            ${UI_ICONS.coin}
             <span>${state.coins.toLocaleString()}</span>
           </div>
-          <button id="hub-launch-btn" class="launch-btn">LAUNCH RUN</button>
-        </div>
-      </header>
-      <nav class="hub-nav" aria-label="Hub sections">${navHtml}</nav>
-      <main class="hub-body">${this.renderSection()}</main>
-    `;
+        </header>
+        <main class="hub-body">${this.renderSection()}</main>
+      `;
+    }
 
-    this.root.querySelectorAll<HTMLButtonElement>('.hub-tab-btn').forEach((btn) => {
+    this.bindChromeEvents();
+    this.bindSectionEvents();
+
+    if (preserveScroll) {
+      const nextScrollPane = this.root.querySelector<HTMLElement>('.scroll-pane');
+      if (nextScrollPane && prevScrollPaneTop > 0) {
+        nextScrollPane.scrollTop = prevScrollPaneTop;
+      }
+      const nextCompare = this.root.querySelector<HTMLElement>('.compare-panel');
+      if (nextCompare && prevCompareTop > 0) {
+        nextCompare.scrollTop = prevCompareTop;
+      }
+    }
+  }
+
+  private bindChromeEvents(): void {
+    if (!this.root) return;
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-open-tab]').forEach((btn) => {
       btn.onclick = () => {
-        const tab = btn.dataset.tab as HubTab | undefined;
+        const tab = btn.dataset.openTab as HubTab | undefined;
         if (tab) {
+          soundEngine.unlock();
           soundEngine.playClick();
           this.activeTab = tab;
           this.confirmReset = false;
-          this.render();
+          this.render(false);
         }
       };
     });
 
+    const backBtn = this.root.querySelector<HTMLButtonElement>('#hub-back-btn');
+    if (backBtn) {
+      backBtn.onclick = () => {
+        soundEngine.playClick();
+        this.activeTab = 'hangar';
+        this.confirmReset = false;
+        this.render(false);
+      };
+    }
+
     const launchBtn = this.root.querySelector<HTMLButtonElement>('#hub-launch-btn');
     if (launchBtn) {
       launchBtn.onclick = () => {
+        soundEngine.unlock();
         soundEngine.playPurchase();
         this.onPlay();
       };
     }
 
-    this.bindSectionEvents();
+    const menuMusicBtn = this.root.querySelector<HTMLButtonElement>('#menu-music-btn');
+    if (menuMusicBtn) {
+      menuMusicBtn.onclick = () => {
+        soundEngine.unlock();
+        const state = saveManager.getState();
+        state.settings.musicEnabled = !state.settings.musicEnabled;
+        saveManager.persist(state);
+        soundEngine.configure(state.settings);
+        this.render();
+      };
+    }
+
+    const menuSfxBtn = this.root.querySelector<HTMLButtonElement>('#menu-sfx-btn');
+    if (menuSfxBtn) {
+      menuSfxBtn.onclick = () => {
+        soundEngine.unlock();
+        const state = saveManager.getState();
+        state.settings.sfxEnabled = !state.settings.sfxEnabled;
+        saveManager.persist(state);
+        soundEngine.configure(state.settings);
+        if (state.settings.sfxEnabled) soundEngine.playClick();
+        this.render();
+      };
+    }
+  }
+
+  private renderArcadeMainMenu(): string {
+    const state = saveManager.getState();
+    const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
+    const slotKeys = ['SPC', 'SHF', 'ALT'];
+
+    const equippedChips =
+      state.equippedAbilities.length > 0
+        ? state.equippedAbilities
+            .map((id, i) => {
+              const ab = ABILITIES.find((a) => a.id === id);
+              return `<span class="equipped-chip">${ABILITY_ICONS[id]}<span>${ab?.name ?? id}</span><kbd>${slotKeys[i] ?? i + 1}</kbd></span>`;
+            })
+            .join('')
+        : '<span class="muted-text">NO POWERS EQUIPPED</span>';
+
+    return `
+      <div class="arcade-menu-screen">
+        <header class="arcade-status-bar">
+          <div class="hi-badge">HI-W${state.stats.highestWave}</div>
+          <div class="arcade-status-right">
+            <div class="coin-counter" aria-label="Coin balance">
+              ${UI_ICONS.coin}
+              <span>${state.coins.toLocaleString()}</span>
+            </div>
+            <button type="button" id="menu-music-btn" class="hud-icon-btn ${state.settings.musicEnabled ? '' : 'is-muted'}" title="Toggle Music" aria-label="Toggle Music">
+              ${state.settings.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff}
+            </button>
+            <button type="button" id="menu-sfx-btn" class="hud-icon-btn ${state.settings.sfxEnabled ? '' : 'is-muted'}" title="Toggle Sound" aria-label="Toggle Sound">
+              ${state.settings.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff}
+            </button>
+          </div>
+        </header>
+
+        <section class="arcade-title-hero">
+          <h1 class="game-title">STARFALL</h1>
+          <div class="arcade-subtitle">GALACTIC DEFENSE • 199X</div>
+        </section>
+
+        <section class="arcade-menu-dock">
+          <div class="loadout-strip">
+            <span class="loadout-ship">${ship.name}</span>
+            <div class="loadout-powers">${equippedChips}</div>
+          </div>
+
+          <button type="button" id="hub-launch-btn" class="arcade-start-btn">
+            <span class="cursor-arrow">►</span>
+            <span>START MISSION</span>
+          </button>
+
+          <div class="arcade-cmd-grid" role="navigation" aria-label="Game Menu">
+            <button type="button" class="arcade-cmd-btn cmd-cyan" data-open-tab="garage">
+              ${UI_ICONS.menuShips}
+              <span>SHIPS</span>
+              <small>${state.unlockedShips.length}/${SHIPS.length}</small>
+            </button>
+            <button type="button" class="arcade-cmd-btn cmd-green" data-open-tab="upgrades">
+              ${UI_ICONS.menuUpgrades}
+              <span>UPGRADES</span>
+              <small>ARMORY</small>
+            </button>
+            <button type="button" class="arcade-cmd-btn cmd-gold" data-open-tab="abilities">
+              ${UI_ICONS.menuPowers}
+              <span>POWERS</span>
+              <small>${state.equippedAbilities.length}/3 EQP</small>
+            </button>
+            <button type="button" class="arcade-cmd-btn cmd-magenta" data-open-tab="cosmetics">
+              ${UI_ICONS.menuSkins}
+              <span>SKINS</span>
+              <small>PAINT BAY</small>
+            </button>
+            <button type="button" class="arcade-cmd-btn cmd-orange" data-open-tab="stats">
+              ${UI_ICONS.menuStats}
+              <span>RECORDS</span>
+              <small>BEST W${state.stats.highestWave}</small>
+            </button>
+            <button type="button" class="arcade-cmd-btn cmd-slate" data-open-tab="settings">
+              ${UI_ICONS.menuOptions}
+              <span>OPTIONS</span>
+              <small>SYSTEM</small>
+            </button>
+          </div>
+        </section>
+      </div>
+    `;
   }
 
   private renderSection(): string {
@@ -119,47 +261,8 @@ export class HubController {
         return this.renderSettings();
       case 'hangar':
       default:
-        return this.renderHangar();
+        return '';
     }
-  }
-
-  private renderHangar(): string {
-    const state = saveManager.getState();
-    const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
-    const totalUpLevels = Object.values(state.upgrades).reduce((a, b) => a + b, 0);
-
-    return `
-      <section class="scroll-pane">
-        <div class="hangar-grid">
-          <div class="panel-card">
-            <h2>ACTIVE CRAFT: ${ship.name}</h2>
-            <p class="muted-text">${ship.role} — ${ship.description}</p>
-            <div class="stat-pills">
-              <div class="stat-box"><span>HIGHEST WAVE</span><strong>Wave ${state.stats.highestWave}</strong></div>
-              <div class="stat-box"><span>HOSTILES DOWN</span><strong>${state.stats.totalEnemiesDefeated}</strong></div>
-              <div class="stat-box"><span>UPGRADE RANKS</span><strong>${totalUpLevels}</strong></div>
-              <div class="stat-box"><span>ABILITIES</span><strong>${state.unlockedAbilities.length}/${ABILITIES.length}</strong></div>
-            </div>
-          </div>
-          <div class="panel-card">
-            <h3>EQUIPPED ABILITIES (${state.equippedAbilities.length}/3)</h3>
-            <p class="muted-text">Use keys [1], [2], [3] or tap the bottom HUD icons during a run.</p>
-            <div class="equipped-list">
-              ${
-                state.equippedAbilities.length > 0
-                  ? state.equippedAbilities
-                      .map((id) => {
-                        const ab = ABILITIES.find((a) => a.id === id);
-                        return `<span class="equipped-chip">${ab?.name ?? id}</span>`;
-                      })
-                      .join('')
-                  : '<span class="muted-text">No abilities equipped yet. Visit ABILITIES.</span>'
-              }
-            </div>
-          </div>
-        </div>
-      </section>
-    `;
   }
 
   private renderGarage(): string {
@@ -179,18 +282,18 @@ export class HubController {
       else if (canAfford) stateClass = 'state-locked-affordable';
 
       const reqText = ship.unlockWave
-        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">Requires Wave ${ship.unlockWave}</div>`
+        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">REQ WAVE ${ship.unlockWave}</div>`
         : '';
 
       let actionHtml = '';
       if (selected) {
-        actionHtml = `<button class="item-btn selected-btn" disabled>SELECTED</button>`;
+        actionHtml = `<button class="item-btn selected-btn" disabled>ACTIVE</button>`;
       } else if (unlocked) {
-        actionHtml = `<button class="item-btn select-btn" data-select-ship="${ship.id}">SELECT</button>`;
+        actionHtml = `<button class="item-btn select-btn" data-select-ship="${ship.id}">EQUIP</button>`;
       } else {
         actionHtml = `<button class="item-btn purchase-btn" data-buy-ship="${ship.id}" ${canAfford ? '' : 'disabled'}>
           <span class="mini-coin"></span>
-          <span>${ship.cost} • PURCHASE</span>
+          <span>${ship.cost} • BUY</span>
         </button>`;
       }
 
@@ -201,7 +304,7 @@ export class HubController {
               <h3>${ship.name}</h3>
               <span class="role-badge">${ship.role}</span>
             </div>
-            <span class="status-tag">${selected ? 'EQUIPPED' : unlocked ? 'UNLOCKED' : 'LOCKED'}</span>
+            <span class="status-tag">${selected ? 'ACTIVE' : unlocked ? 'OWNED' : 'LOCKED'}</span>
           </div>
           <p class="card-desc">${ship.description}</p>
           ${reqText}
@@ -219,14 +322,13 @@ export class HubController {
     return `
       <section class="garage-layout">
         <div class="compare-panel panel-card">
-          <h3>COMPARISON: ${previewShip.name}</h3>
-          <p class="muted-text">${previewShip.description}</p>
+          <h3>SPEC: ${previewShip.name}</h3>
           <div class="compare-bars">
-            ${this.renderCompareRow('Hull HP', previewShip.baseHp, 220)}
-            ${this.renderCompareRow('Shield', previewShip.baseShield, 270)}
-            ${this.renderCompareRow('Speed', previewShip.moveSpeed, 430)}
-            ${this.renderCompareRow('Damage', previewShip.damage, 40)}
-            ${this.renderCompareRow('Armor %', Math.round(previewShip.armor * 100), 40)}
+            ${this.renderCompareRow('HULL', previewShip.baseHp, 240)}
+            ${this.renderCompareRow('SHD', previewShip.baseShield, 310)}
+            ${this.renderCompareRow('SPD', previewShip.moveSpeed, 430)}
+            ${this.renderCompareRow('DMG', previewShip.damage, 40)}
+            ${this.renderCompareRow('ARM', Math.round(previewShip.armor * 100), 40)}
           </div>
         </div>
         <div class="scroll-pane shop-list">${itemsHtml}</div>
@@ -260,14 +362,14 @@ export class HubController {
 
       const pct = Math.round((level / up.maxLevel) * 100);
       const reqHtml = up.unlockWave
-        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">Requires Wave ${up.unlockWave}</div>`
+        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">REQ WAVE ${up.unlockWave}</div>`
         : '';
 
       const actionHtml = maxed
-        ? `<button class="item-btn maxed-btn" disabled>MAX LEVEL</button>`
+        ? `<button class="item-btn maxed-btn" disabled>MAXED</button>`
         : `<button class="item-btn purchase-btn" data-buy-upgrade="${up.id}" ${canAfford ? '' : 'disabled'}>
             <span class="mini-coin"></span>
-            <span>${cost} • PURCHASE</span>
+            <span>${cost} • UPGRADE</span>
           </button>`;
 
       return `
@@ -275,9 +377,9 @@ export class HubController {
           <div class="shop-card-top">
             <div>
               <h3>${up.name}</h3>
-              <span class="role-badge">${up.unitLabel} per rank</span>
+              <span class="role-badge">${up.unitLabel} / LV</span>
             </div>
-            <span class="status-tag">${maxed ? 'MAX LEVEL' : `LV ${level}/${up.maxLevel}`}</span>
+            <span class="status-tag">${maxed ? 'MAX' : `LV ${level}/${up.maxLevel}`}</span>
           </div>
           <p class="card-desc">${up.description}</p>
           ${reqHtml}
@@ -305,32 +407,35 @@ export class HubController {
       else if (canAfford) stateClass = 'state-locked-affordable';
 
       const reqHtml = ab.unlockWave
-        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">Requires Wave ${ab.unlockWave}</div>`
+        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">REQ WAVE ${ab.unlockWave}</div>`
         : '';
 
       let actionHtml = '';
       if (!unlocked) {
         actionHtml = `<button class="item-btn purchase-btn" data-buy-ability="${ab.id}" ${canAfford ? '' : 'disabled'}>
           <span class="mini-coin"></span>
-          <span>${ab.cost} • PURCHASE</span>
+          <span>${ab.cost} • BUY</span>
         </button>`;
       } else if (equipped) {
-        actionHtml = `<button class="item-btn unequip-btn" data-toggle-ability="${ab.id}">EQUIPPED (REMOVE)</button>`;
+        actionHtml = `<button class="item-btn unequip-btn" data-toggle-ability="${ab.id}">UNEQUIP</button>`;
       } else {
         const fullSlots = state.equippedAbilities.length >= 3;
         actionHtml = `<button class="item-btn select-btn" data-toggle-ability="${ab.id}" ${fullSlots ? 'disabled' : ''}>
-          ${fullSlots ? '3/3 EQUIPPED' : 'EQUIP'}
+          ${fullSlots ? '3/3 FULL' : 'EQUIP'}
         </button>`;
       }
 
       return `
-        <article class="shop-card ${stateClass}">
+        <article class="shop-card ${stateClass}" style="--card-accent:${ab.accentColor}">
           <div class="shop-card-top">
-            <div>
-              <h3>${ab.name}</h3>
-              <span class="role-badge">CD ${(ab.cooldownMs / 1000).toFixed(0)}s • DUR ${(ab.durationMs / 1000).toFixed(1)}s</span>
+            <div class="ability-card-head">
+              <span class="ability-card-icon">${ABILITY_ICONS[ab.id]}</span>
+              <div>
+                <h3>${ab.name}</h3>
+                <span class="role-badge">CD ${(ab.cooldownMs / 1000).toFixed(0)}S • ${(ab.durationMs / 1000).toFixed(1)}S</span>
+              </div>
             </div>
-            <span class="status-tag">${equipped ? 'EQUIPPED' : unlocked ? 'UNLOCKED' : 'LOCKED'}</span>
+            <span class="status-tag">${equipped ? 'EQUIPPED' : unlocked ? 'OWNED' : 'LOCKED'}</span>
           </div>
           <p class="card-desc">${ab.description}</p>
           ${reqHtml}
@@ -344,32 +449,42 @@ export class HubController {
 
   private renderCosmetics(): string {
     const state = saveManager.getState();
+    const freeTestMode = BALANCE.TEMP_FREE_SKINS_FOR_TESTING;
+
+    const testNotice = freeTestMode
+      ? `<div class="test-mode-strip">TEST MODE: ALL SKINS FREE (0 COINS)</div>`
+      : '';
 
     const html = COSMETICS.map((cos) => {
       const unlocked = state.unlockedCosmetics.includes(cos.id);
       const selected = state.selectedCosmeticId === cos.id;
       const previewing = this.previewCosmeticId === cos.id;
-      const waveMet = !cos.unlockWave || state.stats.highestWave >= cos.unlockWave;
-      const canAfford = !unlocked && waveMet && state.coins >= cos.cost;
+      const waveMet = freeTestMode || !cos.unlockWave || state.stats.highestWave >= cos.unlockWave;
+      const canAfford = !unlocked && (freeTestMode || (waveMet && state.coins >= cos.cost));
 
       let stateClass = 'state-locked-poor';
       if (selected) stateClass = 'state-selected';
       else if (unlocked) stateClass = 'state-unlocked';
       else if (canAfford) stateClass = 'state-locked-affordable';
 
-      const reqHtml = cos.unlockWave
-        ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">Requires Wave ${cos.unlockWave}</div>`
-        : '';
+      const reqHtml =
+        !freeTestMode && cos.unlockWave
+          ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">REQ WAVE ${cos.unlockWave}</div>`
+          : '';
 
       let actionHtml = '';
       if (selected) {
-        actionHtml = `<button class="item-btn selected-btn" disabled>SELECTED</button>`;
+        actionHtml = `<button class="item-btn selected-btn" disabled>EQUIPPED</button>`;
       } else if (unlocked) {
-        actionHtml = `<button class="item-btn select-btn" data-select-cosmetic="${cos.id}">SELECT</button>`;
+        actionHtml = `<button class="item-btn select-btn" data-select-cosmetic="${cos.id}">USE SKIN</button>`;
+      } else if (freeTestMode) {
+        actionHtml = `<button class="item-btn purchase-btn" data-buy-cosmetic="${cos.id}">
+          <span>FREE • CLAIM & USE</span>
+        </button>`;
       } else {
         actionHtml = `<button class="item-btn purchase-btn" data-buy-cosmetic="${cos.id}" ${canAfford ? '' : 'disabled'}>
           <span class="mini-coin"></span>
-          <span>${cos.cost} • PURCHASE</span>
+          <span>${cos.cost} • BUY</span>
         </button>`;
       }
 
@@ -377,12 +492,12 @@ export class HubController {
         <article class="shop-card ${stateClass} ${previewing ? 'is-preview' : ''}" data-preview-cosmetic="${cos.id}">
           <div class="shop-card-top">
             <h3>${cos.name}</h3>
-            <span class="status-tag">${selected ? 'ACTIVE' : unlocked ? 'UNLOCKED' : 'LOCKED'}</span>
+            <span class="status-tag">${selected ? 'ACTIVE' : unlocked ? 'OWNED' : freeTestMode ? 'FREE' : 'LOCKED'}</span>
           </div>
           <div class="swatch-row">
-            <span class="swatch" style="background:${cos.hullColor}" title="Hull"></span>
-            <span class="swatch" style="background:${cos.accentColor}" title="Accent"></span>
-            <span class="swatch" style="background:${cos.trailColor}" title="Trail"></span>
+            <span class="swatch" style="background:${cos.accentColor}" title="Primary"></span>
+            <span class="swatch" style="background:${cos.hullColor}" title="Trim"></span>
+            <span class="swatch" style="background:${cos.trailColor}" title="Thruster"></span>
             <span class="swatch" style="background:${cos.projectileColor}" title="Laser"></span>
           </div>
           ${reqHtml}
@@ -391,7 +506,7 @@ export class HubController {
       `;
     }).join('');
 
-    return `<section class="scroll-pane shop-grid">${html}</section>`;
+    return `<section class="scroll-pane shop-grid">${testNotice}${html}</section>`;
   }
 
   private renderStats(): string {
@@ -407,7 +522,7 @@ export class HubController {
     const topAbName =
       topAbEntry && topAbEntry[1] > 0
         ? ABILITIES.find((ab) => ab.id === topAbEntry[0])?.name ?? topAbEntry[0]
-        : 'None yet';
+        : 'NONE';
 
     const achHtml = ACHIEVEMENTS.map((ach) => {
       const done = state.unlockedAchievements.includes(ach.id);
@@ -416,27 +531,27 @@ export class HubController {
           <strong>${ach.title}</strong>
           <p class="muted-text">${ach.description}</p>
         </div>
-        <span class="status-tag">${done ? 'UNLOCKED' : 'IN PROGRESS'}</span>
+        <span class="status-tag">${done ? 'CLEAR' : '...'}</span>
       </div>`;
     }).join('');
 
     return `
       <section class="scroll-pane">
         <div class="panel-card">
-          <h2>CAREER TELEMETRY</h2>
+          <h3>PILOT LOG</h3>
           <div class="stat-pills">
-            <div class="stat-box"><span>HIGHEST WAVE</span><strong>${s.highestWave}</strong></div>
-            <div class="stat-box"><span>ENEMIES DEFEATED</span><strong>${s.totalEnemiesDefeated}</strong></div>
-            <div class="stat-box"><span>BOSSES DEFEATED</span><strong>${s.totalBossesDefeated}</strong></div>
-            <div class="stat-box"><span>TOTAL COINS</span><strong>${s.totalCoinsEarned}</strong></div>
-            <div class="stat-box"><span>RUNS PLAYED</span><strong>${s.totalRunsPlayed}</strong></div>
-            <div class="stat-box"><span>PLAYTIME</span><strong>${Math.floor(s.totalPlaytimeSec / 60)}m ${s.totalPlaytimeSec % 60}s</strong></div>
-            <div class="stat-box"><span>MOST USED SHIP</span><strong>${topShipName}</strong></div>
-            <div class="stat-box"><span>MOST USED ABILITY</span><strong>${topAbName}</strong></div>
+            <div class="stat-box"><span>BEST WAVE</span><strong>W${s.highestWave}</strong></div>
+            <div class="stat-box"><span>KILLS</span><strong>${s.totalEnemiesDefeated}</strong></div>
+            <div class="stat-box"><span>BOSSES</span><strong>${s.totalBossesDefeated}</strong></div>
+            <div class="stat-box"><span>COINS</span><strong>${s.totalCoinsEarned}</strong></div>
+            <div class="stat-box"><span>RUNS</span><strong>${s.totalRunsPlayed}</strong></div>
+            <div class="stat-box"><span>TIME</span><strong>${Math.floor(s.totalPlaytimeSec / 60)}M ${s.totalPlaytimeSec % 60}S</strong></div>
+            <div class="stat-box"><span>FAV SHIP</span><strong>${topShipName}</strong></div>
+            <div class="stat-box"><span>FAV POWER</span><strong>${topAbName}</strong></div>
           </div>
         </div>
         <div class="panel-card">
-          <h3>ACHIEVEMENTS (${state.unlockedAchievements.length}/${ACHIEVEMENTS.length})</h3>
+          <h3>MEDALS (${state.unlockedAchievements.length}/${ACHIEVEMENTS.length})</h3>
           <div class="ach-list">${achHtml}</div>
         </div>
       </section>
@@ -449,34 +564,35 @@ export class HubController {
     return `
       <section class="scroll-pane">
         <div class="panel-card settings-card">
-          <h2>SYSTEM CONFIGURATION</h2>
+          <h3>AUDIO & CONTROLS</h3>
           <label class="slider-row">
-            <span>Master Volume (${Math.round(set.masterVolume * 100)}%)</span>
+            <span>MASTER VOL (${Math.round(set.masterVolume * 100)}%)</span>
             <input id="set-master" type="range" min="0" max="100" value="${Math.round(set.masterVolume * 100)}" />
           </label>
           <label class="slider-row">
-            <span>Music Volume (${Math.round(set.musicVolume * 100)}%)</span>
+            <span>MUSIC VOL (${Math.round(set.musicVolume * 100)}%)</span>
             <input id="set-music-vol" type="range" min="0" max="100" value="${Math.round(set.musicVolume * 100)}" />
           </label>
           <label class="slider-row">
-            <span>SFX Volume (${Math.round(set.sfxVolume * 100)}%)</span>
+            <span>SFX VOL (${Math.round(set.sfxVolume * 100)}%)</span>
             <input id="set-sfx-vol" type="range" min="0" max="100" value="${Math.round(set.sfxVolume * 100)}" />
           </label>
 
           <div class="toggle-grid">
-            <button id="toggle-music" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">Music: ${set.musicEnabled ? 'ON' : 'OFF'}</button>
-            <button id="toggle-autofire" class="toggle-btn ${set.autoFire ? 'on' : ''}">Auto-Fire: ${set.autoFire ? 'ON' : 'OFF'}</button>
-            <button id="toggle-shake" class="toggle-btn ${set.screenShake ? 'on' : ''}">Screen Shake: ${set.screenShake ? 'ON' : 'OFF'}</button>
-            <button id="toggle-particles" class="toggle-btn ${set.particlesEnabled ? 'on' : ''}">Particles: ${set.particlesEnabled ? 'ON' : 'OFF'}</button>
+            <button id="toggle-music" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">${set.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff} MUSIC: ${set.musicEnabled ? 'ON' : 'OFF'}</button>
+            <button id="toggle-sfx" class="toggle-btn ${set.sfxEnabled ? 'on' : ''}">${set.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} SOUND: ${set.sfxEnabled ? 'ON' : 'OFF'}</button>
+            <button id="toggle-autofire" class="toggle-btn ${set.autoFire ? 'on' : ''}">AUTO-FIRE: ${set.autoFire ? 'ON' : 'OFF'}</button>
+            <button id="toggle-shake" class="toggle-btn ${set.screenShake ? 'on' : ''}">SHAKE: ${set.screenShake ? 'ON' : 'OFF'}</button>
+            <button id="toggle-particles" class="toggle-btn ${set.particlesEnabled ? 'on' : ''}">FX: ${set.particlesEnabled ? 'ON' : 'OFF'}</button>
           </div>
 
           <div class="danger-zone">
             ${
               !this.confirmReset
-                ? `<button id="reset-ask-btn" class="danger-btn">RESET ALL SAVE DATA</button>`
+                ? `<button id="reset-ask-btn" class="danger-btn">RESET SAVE DATA</button>`
                 : `<div class="confirm-row">
-                    <span>Erase all coins, ships, upgrades, and stats?</span>
-                    <button id="reset-confirm-btn" class="danger-btn">CONFIRM WIPE</button>
+                    <span>WIPE ALL PROGRESS?</span>
+                    <button id="reset-confirm-btn" class="danger-btn">YES WIPE</button>
                     <button id="reset-cancel-btn" class="btn-secondary">CANCEL</button>
                    </div>`
             }
@@ -615,10 +731,14 @@ export class HubController {
         const cos = COSMETICS.find((c) => c.id === id);
         const state = saveManager.getState();
         if (!cos || state.unlockedCosmetics.includes(cos.id)) return;
-        if (cos.unlockWave && state.stats.highestWave < cos.unlockWave) return;
-        if (state.coins < cos.cost) return;
 
-        state.coins -= cos.cost;
+        const freeTestMode = BALANCE.TEMP_FREE_SKINS_FOR_TESTING;
+        if (!freeTestMode) {
+          if (cos.unlockWave && state.stats.highestWave < cos.unlockWave) return;
+          if (state.coins < cos.cost) return;
+          state.coins -= cos.cost;
+        }
+
         state.unlockedCosmetics.push(cos.id);
         state.selectedCosmeticId = cos.id;
         this.previewCosmeticId = cos.id;
@@ -662,7 +782,10 @@ export class HubController {
     if (musicVolEl) musicVolEl.onchange = updateAudio;
     if (sfxVolEl) sfxVolEl.onchange = updateAudio;
 
-    const bindToggle = (selector: string, key: 'musicEnabled' | 'autoFire' | 'screenShake' | 'particlesEnabled') => {
+    const bindToggle = (
+      selector: string,
+      key: 'musicEnabled' | 'sfxEnabled' | 'autoFire' | 'screenShake' | 'particlesEnabled'
+    ) => {
       const btn = this.root?.querySelector<HTMLButtonElement>(selector);
       if (!btn) return;
       btn.onclick = () => {
@@ -676,6 +799,7 @@ export class HubController {
     };
 
     bindToggle('#toggle-music', 'musicEnabled');
+    bindToggle('#toggle-sfx', 'sfxEnabled');
     bindToggle('#toggle-autofire', 'autoFire');
     bindToggle('#toggle-shake', 'screenShake');
     bindToggle('#toggle-particles', 'particlesEnabled');

@@ -4,6 +4,8 @@ import { ShipConfig } from '../../types/game';
 
 export class PlayerShip {
   public readonly sprite: Phaser.GameObjects.Sprite;
+  public readonly thruster: Phaser.GameObjects.Sprite;
+  public readonly muzzleFlash: Phaser.GameObjects.Sprite;
   public readonly shieldAura: Phaser.GameObjects.Arc;
   public readonly radius = 17;
 
@@ -19,7 +21,13 @@ export class PlayerShip {
   public invulnTimerMs = 0;
   public fireCooldownMs = 0;
   private regenAccumulatorMs = 0;
+  private shieldRegenPerSec = 0;
+  private timeSinceDamageMs = 0;
   private barrierActive = false;
+  private thrusterAnimMs = 0;
+  private thrusterFrame = 0;
+  private muzzleTimerMs = 0;
+  private auraPulseSec = 0;
 
   constructor(
     scene: Phaser.Scene,
@@ -30,7 +38,8 @@ export class PlayerShip {
     maxShield: number,
     moveSpeed: number,
     damage: number,
-    fireIntervalMs: number
+    fireIntervalMs: number,
+    shieldRegenPerSec = 0
   ) {
     this.maxHp = Math.max(1, Math.round(maxHp));
     this.hp = this.maxHp;
@@ -40,13 +49,32 @@ export class PlayerShip {
     this.baseDamage = damage;
     this.fireIntervalMs = Math.max(60, fireIntervalMs);
     this.armor = ship.armor;
+    this.shieldRegenPerSec = Math.max(0, shieldRegenPerSec);
 
+    this.thruster = scene.add
+      .sprite(x, y + 25, 'thruster_0')
+      .setTint(parseInt(ship.engineColor.replace('#', ''), 16))
+      .setDepth(9);
     this.sprite = scene.add.sprite(x, y, `ship_${ship.id}`).setDepth(10);
+    this.muzzleFlash = scene.add
+      .sprite(x, y - 24, 'muzzle_flash')
+      .setDepth(11)
+      .setVisible(false);
     this.shieldAura = scene.add
-      .circle(x, y, 26, 0x22d3ee, 0.16)
+      .circle(x, y, 28, 0x22d3ee, 0.16)
       .setStrokeStyle(2, 0x67e8f9, 0.85)
       .setDepth(11)
       .setVisible(false);
+  }
+
+  public setThrusterColor(hex: string): void {
+    this.thruster.setTint(parseInt(hex.replace('#', ''), 16));
+  }
+
+  public triggerMuzzleFlash(): void {
+    this.muzzleTimerMs = 45;
+    this.muzzleFlash.setPosition(this.sprite.x, this.sprite.y - 24);
+    this.muzzleFlash.setVisible(true);
   }
 
   public setBarrierActive(active: boolean): void {
@@ -54,12 +82,15 @@ export class PlayerShip {
     this.shieldAura.setVisible(active);
   }
 
-  public updateTimersAndRegen(dtMs: number): void {
+  public updateTimersAndRegen(dtMs: number, overdriveActive = false): void {
     if (this.invulnTimerMs > 0) {
       this.invulnTimerMs = Math.max(0, this.invulnTimerMs - dtMs);
-      this.sprite.setAlpha(Math.floor(this.invulnTimerMs / 80) % 2 === 0 ? 0.45 : 1);
+      const alpha = Math.floor(this.invulnTimerMs / 80) % 2 === 0 ? 0.45 : 1;
+      this.sprite.setAlpha(alpha);
+      this.thruster.setAlpha(alpha);
     } else {
       this.sprite.setAlpha(1);
+      this.thruster.setAlpha(1);
     }
 
     if (this.fireCooldownMs > 0) {
@@ -76,7 +107,42 @@ export class PlayerShip {
       this.regenAccumulatorMs = 0;
     }
 
+    // Shield Recharger upgrade passive regen after 3s out of combat damage
+    this.timeSinceDamageMs += dtMs;
+    if (
+      this.shieldRegenPerSec > 0 &&
+      this.hp > 0 &&
+      this.shield < this.maxShield &&
+      this.timeSinceDamageMs >= 3000
+    ) {
+      this.shield = Math.min(this.maxShield, this.shield + this.shieldRegenPerSec * (dtMs / 1000));
+    }
+
+    // Animated pixel engine flame
+    this.thrusterAnimMs += dtMs;
+    const frameInterval = overdriveActive ? 55 : 90;
+    if (this.thrusterAnimMs >= frameInterval) {
+      this.thrusterAnimMs = 0;
+      this.thrusterFrame = 1 - this.thrusterFrame;
+      this.thruster.setTexture(this.thrusterFrame === 0 ? 'thruster_0' : 'thruster_1');
+    }
+    this.thruster.setScale(overdriveActive ? 1.2 : 1.0, overdriveActive ? 1.45 : 1.0);
+    this.thruster.setPosition(this.sprite.x, this.sprite.y + (overdriveActive ? 28 : 25));
+
+    if (this.muzzleTimerMs > 0) {
+      this.muzzleTimerMs -= dtMs;
+      this.muzzleFlash.setPosition(this.sprite.x, this.sprite.y - 24);
+      if (this.muzzleTimerMs <= 0) {
+        this.muzzleFlash.setVisible(false);
+      }
+    }
+
     this.shieldAura.setPosition(this.sprite.x, this.sprite.y);
+    if (this.barrierActive) {
+      this.auraPulseSec += dtMs / 1000;
+      const scale = 1 + Math.sin(this.auraPulseSec * 10) * 0.06;
+      this.shieldAura.setScale(scale);
+    }
   }
 
   public healPercentMissing(ratio: number): void {
@@ -118,6 +184,7 @@ export class PlayerShip {
     }
 
     this.invulnTimerMs = BALANCE.INVULN_ON_HIT_MS;
+    this.timeSinceDamageMs = 0;
     return {
       damaged: true,
       absorbedByShield,
@@ -134,6 +201,8 @@ export class PlayerShip {
 
   public destroy(): void {
     this.sprite.destroy();
+    this.thruster.destroy();
+    this.muzzleFlash.destroy();
     this.shieldAura.destroy();
   }
 }

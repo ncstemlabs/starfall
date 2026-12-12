@@ -3,7 +3,7 @@ import { UpgradeConfig, UpgradeId } from '../types/game';
 export const UPGRADES: UpgradeConfig[] = [
   {
     id: 'maxHealth',
-    name: 'Hull Reinforcement',
+    name: 'Hull Plating',
     description: 'Increases maximum hull integrity.',
     maxLevel: 10,
     baseCost: 110,
@@ -23,7 +23,7 @@ export const UPGRADES: UpgradeConfig[] = [
   },
   {
     id: 'weaponDamage',
-    name: 'Plasma Overcharge',
+    name: 'Plasma Core',
     description: 'Increases base weapon damage per shot.',
     maxLevel: 10,
     baseCost: 140,
@@ -39,7 +39,7 @@ export const UPGRADES: UpgradeConfig[] = [
     baseCost: 160,
     costGrowth: 1.62,
     perLevelValue: 6,
-    unitLabel: '+6% SPD'
+    unitLabel: '+6% RATE'
   },
   {
     id: 'moveSpeed',
@@ -52,9 +52,61 @@ export const UPGRADES: UpgradeConfig[] = [
     unitLabel: '+18 SPD'
   },
   {
+    id: 'bulletBuster',
+    name: 'Flak Shredder',
+    description: 'Bonus damage against destructible enemy bullets and space turrets.',
+    maxLevel: 8,
+    baseCost: 130,
+    costGrowth: 1.5,
+    perLevelValue: 25,
+    unitLabel: '+25% FLAK'
+  },
+  {
+    id: 'shieldRegen',
+    name: 'Shield Recharger',
+    description: 'Passively restores shields after 3s without taking damage.',
+    maxLevel: 8,
+    baseCost: 170,
+    costGrowth: 1.58,
+    perLevelValue: 2,
+    unitLabel: '+2 SHD/s'
+  },
+  {
+    id: 'critChance',
+    name: 'Critical Matrix',
+    description: 'Adds a chance for shots to deal 2x critical damage.',
+    maxLevel: 8,
+    baseCost: 190,
+    costGrowth: 1.6,
+    perLevelValue: 5,
+    unitLabel: '+5% CRIT',
+    unlockWave: 3
+  },
+  {
+    id: 'magnetRange',
+    name: 'Tractor Coil',
+    description: 'Passively pulls nearby coins and power-ups toward your ship.',
+    maxLevel: 6,
+    baseCost: 165,
+    costGrowth: 1.55,
+    perLevelValue: 40,
+    unitLabel: '+40px PULL'
+  },
+  {
+    id: 'abilityCooldown',
+    name: 'Flux Cooldown',
+    description: 'Shortens cooldowns for all equipped active abilities.',
+    maxLevel: 8,
+    baseCost: 220,
+    costGrowth: 1.65,
+    perLevelValue: 6,
+    unitLabel: '-6% CD',
+    unlockWave: 4
+  },
+  {
     id: 'coinBonus',
     name: 'Salvage Scanner',
-    description: 'Boosts coin rewards from enemies and bosses.',
+    description: 'Boosts coin rewards from enemies, turrets, and bosses.',
     maxLevel: 8,
     baseCost: 180,
     costGrowth: 1.65,
@@ -65,13 +117,13 @@ export const UPGRADES: UpgradeConfig[] = [
   {
     id: 'powerUpLuck',
     name: 'Drop Harmonic',
-    description: 'Increases chance of enemies dropping power-ups.',
+    description: 'Increases chance of enemies and turrets dropping power-ups.',
     maxLevel: 6,
     baseCost: 240,
     costGrowth: 1.75,
     perLevelValue: 4,
     unitLabel: '+4% LUCK',
-    unlockWave: 10
+    unlockWave: 8
   }
 ];
 

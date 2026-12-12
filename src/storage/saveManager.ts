@@ -10,7 +10,12 @@ const ALL_UPGRADE_IDS: UpgradeId[] = [
   'firingSpeed',
   'moveSpeed',
   'coinBonus',
-  'powerUpLuck'
+  'powerUpLuck',
+  'shieldRegen',
+  'critChance',
+  'abilityCooldown',
+  'bulletBuster',
+  'magnetRange'
 ];
 
 const ALL_ABILITY_IDS: AbilityId[] = [
@@ -19,7 +24,13 @@ const ALL_ABILITY_IDS: AbilityId[] = [
   'energyShield',
   'empBlast',
   'overdrive',
-  'missileBarrage'
+  'missileBarrage',
+  'chronoField',
+  'plasmaOrbital',
+  'nanoRepair',
+  'bulletEater',
+  'starfallRain',
+  'tripleSpread'
 ];
 
 export function createDefaultSettings(): GameSettings {
@@ -28,6 +39,7 @@ export function createDefaultSettings(): GameSettings {
     musicVolume: 0.55,
     sfxVolume: 0.8,
     musicEnabled: true,
+    sfxEnabled: true,
     screenShake: true,
     particlesEnabled: true,
     autoFire: true,
@@ -50,7 +62,13 @@ export function createDefaultStats(): PlayerStats {
       energyShield: 0,
       empBlast: 0,
       overdrive: 0,
-      missileBarrage: 0
+      missileBarrage: 0,
+      chronoField: 0,
+      plasmaOrbital: 0,
+      nanoRepair: 0,
+      bulletEater: 0,
+      starfallRain: 0,
+      tripleSpread: 0
     }
   };
 }
@@ -68,7 +86,12 @@ export function createDefaultSave(): SaveDataV1 {
       firingSpeed: 0,
       moveSpeed: 0,
       coinBonus: 0,
-      powerUpLuck: 0
+      powerUpLuck: 0,
+      shieldRegen: 0,
+      critChance: 0,
+      abilityCooldown: 0,
+      bulletBuster: 0,
+      magnetRange: 0
     },
     unlockedAbilities: ['doubleShot'],
     equippedAbilities: ['doubleShot'],
@@ -201,6 +224,10 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
       typeof rawSettings.musicEnabled === 'boolean'
         ? rawSettings.musicEnabled
         : base.settings.musicEnabled,
+    sfxEnabled:
+      typeof rawSettings.sfxEnabled === 'boolean'
+        ? rawSettings.sfxEnabled
+        : base.settings.sfxEnabled,
     screenShake:
       typeof rawSettings.screenShake === 'boolean'
         ? rawSettings.screenShake
@@ -235,9 +262,20 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
 
 class SaveManager {
   private state: SaveDataV1;
+  private deferredTimer: number | null = null;
+  private dirty = false;
 
   constructor() {
     this.state = this.load();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.flush());
+      window.addEventListener('beforeunload', () => this.flush());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.flush();
+        }
+      });
+    }
   }
 
   public load(): SaveDataV1 {
@@ -268,11 +306,38 @@ class SaveManager {
       this.state = nextState;
     }
     this.state.version = CURRENT_VERSION;
+    this.dirty = false;
+    if (this.deferredTimer !== null) {
+      window.clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     } catch {
       // Ignore storage quota errors in restricted browsing modes
     }
+  }
+
+  /**
+   * Batches frequent in-combat saves (coin pickups, enemy kills, ability triggers)
+   * so mobile browsers do not stall on synchronous localStorage I/O bursts.
+   */
+  public persistDeferred(nextState?: SaveDataV1, delayMs = 1200): void {
+    if (nextState) {
+      this.state = nextState;
+    }
+    this.state.version = CURRENT_VERSION;
+    this.dirty = true;
+    if (this.deferredTimer !== null || typeof window === 'undefined') return;
+    this.deferredTimer = window.setTimeout(() => {
+      this.deferredTimer = null;
+      this.flush();
+    }, delayMs);
+  }
+
+  public flush(): void {
+    if (!this.dirty) return;
+    this.persist();
   }
 
   public resetAll(): SaveDataV1 {

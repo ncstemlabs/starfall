@@ -4,8 +4,8 @@ export const SHIPS: ShipConfig[] = [
   {
     id: 'vanguard',
     name: 'Vanguard MK-I',
-    role: 'Balanced Interceptor',
-    description: 'Reliable orbital fighter with balanced hull integrity, shields, and twin pulse cannons.',
+    role: 'Balanced Fighter',
+    description: 'Reliable orbital interceptor with balanced hull, shields, and twin pulse cannons.',
     cost: 0,
     baseHp: 100,
     baseShield: 100,
@@ -32,6 +32,22 @@ export const SHIPS: ShipConfig[] = [
     primaryColor: '#a855f7',
     accentColor: '#f0abfc',
     engineColor: '#e879f9'
+  },
+  {
+    id: 'valkyrie',
+    name: 'Valkyrie Twin',
+    role: 'Twin-Hull Flanker',
+    description: 'Twin-fuselage starfighter tuned for crisp fire cadence and fluid lateral control.',
+    cost: 500,
+    baseHp: 98,
+    baseShield: 105,
+    moveSpeed: 365,
+    damage: 16,
+    fireIntervalMs: 148,
+    armor: 0.08,
+    primaryColor: '#f43f5e',
+    accentColor: '#ffe4e6',
+    engineColor: '#fb7185'
   },
   {
     id: 'bulwark',
@@ -66,10 +82,27 @@ export const SHIPS: ShipConfig[] = [
     engineColor: '#34d399'
   },
   {
+    id: 'tempest',
+    name: 'Tempest Arc',
+    role: 'Ion Interceptor',
+    description: 'Lightning-coil wings channel strong shield output alongside high-velocity bolts.',
+    cost: 1450,
+    unlockWave: 3,
+    baseHp: 112,
+    baseShield: 155,
+    moveSpeed: 345,
+    damage: 20,
+    fireIntervalMs: 152,
+    armor: 0.11,
+    primaryColor: '#818cf8',
+    accentColor: '#e0e7ff',
+    engineColor: '#6366f1'
+  },
+  {
     id: 'striker',
     name: 'Lance Breaker',
     role: 'High-Output Gunship',
-    description: 'Overcharged plasma emitters punch through armored tanks and elites quickly.',
+    description: 'Overcharged plasma emitters punch through armored tanks, turrets, and elites quickly.',
     cost: 1850,
     unlockWave: 5,
     baseHp: 110,
@@ -81,6 +114,23 @@ export const SHIPS: ShipConfig[] = [
     primaryColor: '#ef4444',
     accentColor: '#fecaca',
     engineColor: '#f87171'
+  },
+  {
+    id: 'reaper',
+    name: 'Void Reaper',
+    role: 'Stealth Assassin',
+    description: 'Scythe-winged hunter built to obliterate enemy bullets, turrets, and bosses with brutal hits.',
+    cost: 2500,
+    unlockWave: 8,
+    baseHp: 95,
+    baseShield: 120,
+    moveSpeed: 400,
+    damage: 30,
+    fireIntervalMs: 170,
+    armor: 0.08,
+    primaryColor: '#c026d3',
+    accentColor: '#f5d0fe',
+    engineColor: '#e879f9'
   },
   {
     id: 'nova',
@@ -100,6 +150,23 @@ export const SHIPS: ShipConfig[] = [
     engineColor: '#67e8f9'
   },
   {
+    id: 'titan',
+    name: 'Titan Colossus',
+    role: 'Siege Fortress',
+    description: 'Quad-armored dreadnought plating shrugs off heavy fire while crushing boss shields.',
+    cost: 4400,
+    unlockWave: 14,
+    baseHp: 225,
+    baseShield: 175,
+    moveSpeed: 245,
+    damage: 28,
+    fireIntervalMs: 185,
+    armor: 0.36,
+    primaryColor: '#ea580c',
+    accentColor: '#fed7aa',
+    engineColor: '#fb923c'
+  },
+  {
     id: 'aegis',
     name: 'Aegis Sovereign',
     role: 'Shield Bastion',
@@ -117,10 +184,27 @@ export const SHIPS: ShipConfig[] = [
     engineColor: '#60a5fa'
   },
   {
+    id: 'hyperion',
+    name: 'Hyperion Solar',
+    role: 'Solar Flagship',
+    description: 'Golden solar-sail warship merging rapid plasma volleys with deep shield reserves.',
+    cost: 8200,
+    unlockWave: 22,
+    baseHp: 165,
+    baseShield: 235,
+    moveSpeed: 355,
+    damage: 29,
+    fireIntervalMs: 128,
+    armor: 0.24,
+    primaryColor: '#eab308',
+    accentColor: '#fef9c3',
+    engineColor: '#fde047'
+  },
+  {
     id: 'singularity',
     name: 'Singularity Prime',
     role: 'Apex Dreadnought',
-    description: 'Extreme-tier prototype forged from dark-matter alloys. Tough to unlock, devastating in late waves.',
+    description: 'Extreme-tier prototype forged from dark-matter alloys. Devastating in late waves.',
     cost: 12500,
     unlockWave: 30,
     baseHp: 210,
@@ -132,6 +216,23 @@ export const SHIPS: ShipConfig[] = [
     primaryColor: '#ec4899',
     accentColor: '#fbcfe8',
     engineColor: '#f472b6'
+  },
+  {
+    id: 'celestial',
+    name: 'Astral Seraph',
+    role: 'Mythic Vanguard',
+    description: 'Radiant winged prototype harnessing starlight plasma with unmatched fire rate and grace.',
+    cost: 18000,
+    unlockWave: 40,
+    baseHp: 240,
+    baseShield: 310,
+    moveSpeed: 415,
+    damage: 38,
+    fireIntervalMs: 108,
+    armor: 0.34,
+    primaryColor: '#2dd4bf',
+    accentColor: '#ffffff',
+    engineColor: '#5eead4'
   }
 ];
 

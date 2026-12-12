@@ -8,6 +8,8 @@ export interface EnemyShotRequest {
   vx: number;
   vy: number;
   damage: number;
+  textureKey?: 'proj_enemy' | 'proj_heavy_orb';
+  bulletHp?: number;
 }
 
 export class Enemy implements Poolable {
@@ -28,6 +30,7 @@ export class Enemy implements Poolable {
   private fireTimerMs = 1500;
   private baseVx = 0;
   private baseVy = 100;
+  private hitFlashMs = 0;
 
   constructor(scene: Phaser.Scene) {
     this.sprite = scene.add.sprite(-140, -140, 'enemy_scout').setDepth(7).setVisible(false);
@@ -54,11 +57,18 @@ export class Enemy implements Poolable {
     this.fireTimerMs = Phaser.Math.Between(700, config.fireIntervalMs);
     this.baseVx = Phaser.Math.Between(-45, 45);
     this.baseVy = this.speed;
+    this.hitFlashMs = 0;
 
     this.sprite.setTexture(`enemy_${config.id}`);
+    this.sprite.clearTint();
     this.sprite.setPosition(x, y);
     this.sprite.setVisible(true);
     this.sprite.setActive(true);
+  }
+
+  public flashHit(): void {
+    this.hitFlashMs = 55;
+    this.sprite.setTintFill(0xffffff);
   }
 
   public update(
@@ -67,10 +77,18 @@ export class Enemy implements Poolable {
     boundsHeight: number,
     playerX: number,
     playerY: number,
-    onShoot: (shot: EnemyShotRequest) => void
+    onShoot: (shot: EnemyShotRequest) => void,
+    timeScale = 1
   ): void {
     if (!this.active) return;
-    const dtSec = dtMs / 1000;
+    if (this.hitFlashMs > 0) {
+      this.hitFlashMs -= dtMs;
+      if (this.hitFlashMs <= 0) {
+        this.sprite.clearTint();
+      }
+    }
+    const effDtMs = dtMs * timeScale;
+    const dtSec = effDtMs / 1000;
     this.elapsedSec += dtSec;
 
     switch (this.config.movement) {
@@ -130,7 +148,7 @@ export class Enemy implements Poolable {
     }
 
     // Firing logic
-    this.fireTimerMs -= dtMs;
+    this.fireTimerMs -= effDtMs;
     if (this.fireTimerMs <= 0 && this.sprite.y > 24 && this.sprite.y < boundsHeight * 0.72) {
       this.fireTimerMs = this.config.fireIntervalMs;
       const dx = playerX - this.sprite.x;
@@ -149,6 +167,8 @@ export class Enemy implements Poolable {
 
   public deactivate(): void {
     this.active = false;
+    this.hitFlashMs = 0;
+    this.sprite.clearTint();
     this.sprite.setVisible(false);
     this.sprite.setActive(false);
     this.sprite.setPosition(-140, -140);

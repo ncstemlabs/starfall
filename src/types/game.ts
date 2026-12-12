@@ -5,7 +5,12 @@ export type UpgradeId =
   | 'firingSpeed'
   | 'moveSpeed'
   | 'coinBonus'
-  | 'powerUpLuck';
+  | 'powerUpLuck'
+  | 'shieldRegen'
+  | 'critChance'
+  | 'abilityCooldown'
+  | 'bulletBuster'
+  | 'magnetRange';
 
 export type AbilityId =
   | 'doubleShot'
@@ -13,7 +18,15 @@ export type AbilityId =
   | 'energyShield'
   | 'empBlast'
   | 'overdrive'
-  | 'missileBarrage';
+  | 'missileBarrage'
+  | 'chronoField'
+  | 'plasmaOrbital'
+  | 'nanoRepair'
+  | 'bulletEater'
+  | 'starfallRain'
+  | 'tripleSpread';
+
+export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
 export type EnemyTypeId =
   | 'scout'
@@ -151,6 +164,7 @@ export interface GameSettings {
   musicVolume: number;
   sfxVolume: number;
   musicEnabled: boolean;
+  sfxEnabled: boolean;
   screenShake: boolean;
   particlesEnabled: boolean;
   autoFire: boolean;

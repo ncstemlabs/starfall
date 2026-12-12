@@ -14,6 +14,7 @@ export class Boss {
   private elapsedSec = 0;
   private attackTimerMs = 1400;
   private patternStep = 0;
+  private hitFlashMs = 0;
 
   constructor(scene: Phaser.Scene, x: number, config: BossConfig) {
     this.config = config;
@@ -22,16 +23,37 @@ export class Boss {
     this.sprite = scene.add.sprite(x, -70, `boss_${config.id}`).setDepth(9);
   }
 
+  public flashHit(): void {
+    this.hitFlashMs = 55;
+    this.sprite.setTintFill(0xffffff);
+  }
+
   public update(
     dtMs: number,
     boundsWidth: number,
     playerX: number,
     playerY: number,
-    onShoot: (shot: EnemyShotRequest) => void
+    onShoot: (shot: EnemyShotRequest) => void,
+    timeScale = 1
   ): void {
     if (!this.active) return;
-    const dtSec = dtMs / 1000;
+    const effDtMs = dtMs * timeScale;
+    const dtSec = effDtMs / 1000;
     this.elapsedSec += dtSec;
+
+    if (this.hitFlashMs > 0) {
+      this.hitFlashMs -= dtMs;
+      if (this.hitFlashMs <= 0) {
+        this.sprite.clearTint();
+      }
+    } else if (this.hp < this.maxHp * 0.45) {
+      // Enraged phase retro blink cue
+      if (Math.floor(this.elapsedSec * 10) % 2 === 0) {
+        this.sprite.setTint(0xffb4b4);
+      } else {
+        this.sprite.clearTint();
+      }
+    }
 
     // Entrance & hover movement
     const targetY = 128;
@@ -45,7 +67,7 @@ export class Boss {
     this.sprite.x = boundsWidth * 0.5 + Math.sin(this.elapsedSec * 1.15) * span;
 
     // Multi-pattern boss attacks
-    this.attackTimerMs -= dtMs;
+    this.attackTimerMs -= effDtMs;
     if (this.attackTimerMs <= 0 && this.sprite.y >= targetY - 12) {
       this.patternStep = (this.patternStep + 1) % 3;
       this.attackTimerMs = this.hp < this.maxHp * 0.45 ? 1050 : 1450;
@@ -78,7 +100,9 @@ export class Boss {
             y: this.sprite.y + 24,
             vx: (dx / len) * spd,
             vy: (dy / len) * spd,
-            damage: 18
+            damage: 18,
+            textureKey: 'proj_heavy_orb',
+            bulletHp: 32
           });
         }
       } else {

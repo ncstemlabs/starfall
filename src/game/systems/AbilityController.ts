@@ -9,8 +9,10 @@ export interface AbilityRuntimeSlot {
 
 export class AbilityController {
   public readonly slots: AbilityRuntimeSlot[];
+  private readonly cooldownScale: number;
 
-  constructor(equippedIds: AbilityId[]) {
+  constructor(equippedIds: AbilityId[], cooldownScale = 1) {
+    this.cooldownScale = Math.max(0.45, Math.min(1, cooldownScale));
     this.slots = equippedIds.slice(0, 3).map((id) => ({
       id,
       activeRemainingMs: 0,
@@ -36,7 +38,7 @@ export class AbilityController {
 
     const cfg = getAbilityConfig(slot.id);
     slot.activeRemainingMs = cfg.durationMs;
-    slot.cooldownRemainingMs = cfg.cooldownMs;
+    slot.cooldownRemainingMs = Math.round(cfg.cooldownMs * this.cooldownScale);
     return slot.id;
   }
 

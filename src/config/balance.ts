@@ -1,6 +1,9 @@
 import { PowerUpType, SectorThemeId } from '../types/game';
 
 export const BALANCE = {
+  // Temporary testing toggle: allows claiming & equipping any cosmetic skin for 0 coins
+  TEMP_FREE_SKINS_FOR_TESTING: true,
+
   // Player health & shield defaults
   BASE_PLAYER_HP: 100,
   BASE_PLAYER_SHIELD: 100,

@@ -34,7 +34,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'fully_armed',
     title: 'Fully Armed',
-    description: 'Unlock all 6 active abilities.',
+    description: 'Unlock 6 active abilities.',
     target: 6
   },
   {
