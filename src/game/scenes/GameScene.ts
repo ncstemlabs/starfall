@@ -264,7 +264,6 @@ export class GameScene extends Phaser.Scene {
   private justPressedKeys = new Set<string>();
   private keyupGuard: ((e: KeyboardEvent) => void) | null = null;
   private blurGuard: (() => void) | null = null;
-  private lastAnnounceWave = -1;
   private shockwaveRing: Phaser.GameObjects.Arc | null = null;
   private shockwaveTimerMs = 0;
   private shockwaveMaxMs = 360;
@@ -424,7 +423,6 @@ export class GameScene extends Phaser.Scene {
     this.playerVy = 0;
     this.lastPlayerX = Number.NaN;
     this.lastPlayerY = Number.NaN;
-    this.lastAnnounceWave = -1;
     this.bindings = state.settings.keyBindings;
     this.pressedKeys.clear();
     this.justPressedKeys.clear();
@@ -3821,19 +3819,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Classic mode is a pure wave survival mode: no sector or location labels.
-    const announceKey =
-      this.mode === 'adventure' ? this.adventureWave * 10 + this.sector : wave;
-    if (announceKey !== this.lastAnnounceWave) {
-      this.lastAnnounceWave = announceKey;
-      els.announce.hidden = true;
-      if (this.mode !== 'timeAttack') {
-        this.announcer?.push({
-          title: this.waveAnnounceText(),
-          accent: '#38bdf8',
-          ttlMs: 2000
-        });
-      }
-    }
+    // Routine wave changes are not announced: the wave badge already shows them.
+    els.announce.hidden = true;
 
     this.renderEventChips();
 
@@ -3969,28 +3956,6 @@ export class GameScene extends Phaser.Scene {
       this.renderedModalMode = desiredModalMode;
       this.renderModal(desiredModalMode);
     }
-  }
-
-  private waveAnnounceText(): string {
-    if (this.mode === 'training') return 'TRAINING ARENA';
-    if (this.mode === 'adventure') {
-      const def = getSectorDef(this.sector);
-      return isSectorBossWave(this.adventureWave)
-        ? `SECTOR ${this.sector} • BOSS FIGHT`
-        : `SECTOR ${this.sector}: ${def.name} • WAVE ${this.adventureWave}/${ADVENTURE_WAVES_PER_SECTOR}`;
-    }
-    if (this.mode === 'bossRush') {
-      return `BOSS WAVE ${this.waveMgr.currentWave} • ${this.bossWaveTotal} BOSS${this.bossWaveTotal > 1 ? 'ES' : ''}`;
-    }
-    if (this.mode === 'hardcore') {
-      return this.waveMgr.isBossWave(this.waveMgr.currentWave)
-        ? `HARDCORE WAVE ${this.waveMgr.currentWave} • BOSS`
-        : `HARDCORE WAVE ${this.waveMgr.currentWave}`;
-    }
-    if (this.mode === 'timeAttack') return `WAVE ${this.waveMgr.currentWave}`;
-    return this.waveMgr.isBossWave(this.waveMgr.currentWave)
-      ? `WAVE ${this.waveMgr.currentWave}  •  BOSS INCOMING`
-      : `WAVE ${this.waveMgr.currentWave}`;
   }
 
   private renderEventChips(): void {
@@ -4409,7 +4374,7 @@ export class GameScene extends Phaser.Scene {
     this.enemies?.releaseAll();
     this.turrets?.releaseAll();
     this.powerUps?.releaseAll();
-    this.announcer?.clear();
+    this.announcer?.dispose();
     this.announcer = null;
     this.pendingAnnouncements = [];
     const layer = document.getElementById('ui-layer');
@@ -4478,7 +4443,6 @@ export class GameScene extends Phaser.Scene {
       .filter((cfg): cfg is EnemyConfig => Boolean(cfg));
     this.bg.setTheme(def.theme);
     this.wavePulseTimerMs = 1400;
-    this.lastAnnounceWave = -1;
     this.trackDailyWave(wave);
 
     const state = saveManager.getState();
@@ -4633,7 +4597,6 @@ export class GameScene extends Phaser.Scene {
     this.endChallenge(false);
     this.waveMgr.startWave(wave, modeWaveRules('bossRush', wave, 1));
     this.wavePulseTimerMs = 1400;
-    this.lastAnnounceWave = -1;
     this.bossWaveTotal = bossRushCount(wave);
     this.bossQueue = [];
     this.bossSpawnDelayMs = 0;
@@ -4696,7 +4659,6 @@ export class GameScene extends Phaser.Scene {
     this.waveMgr.waveClearTriggered = true;
     this.bg.setTheme(this.waveMgr.getSectorTheme());
     this.taSpawnTimerMs = 500;
-    this.lastAnnounceWave = -1;
     soundEngine.setMusicMode('combat');
     this.showChallengeBanner(
       'TIME ATTACK • 3 MINUTES',

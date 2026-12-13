@@ -18,8 +18,8 @@ interface LiveAnnouncement {
   dragging: boolean;
 }
 
-const MAX_VISIBLE = 3;
-const HARD_TTL_MS = 4000;
+const MAX_VISIBLE = 2;
+const HARD_TTL_MS = 3600;
 /** Short/landscape screens only have room for one compact toast at a time. */
 function maxVisible(): number {
   return window.innerHeight <= 560 ? 1 : MAX_VISIBLE;
@@ -29,26 +29,45 @@ const FADE_MS = 320;
 /**
  * Small, dismissible announcement stack for gameplay.
  *
- * - Sits above the ability bar, away from the boss bar and top HUD.
- * - Never lives longer than 4 seconds and always fades before it leaves.
+ * - Sits at the top of the play area, just below the HUD header, so it never
+ *   covers the wave badge, coins, pause button or the boss bar.
+ * - The panel is a light overlay: it never blocks taps outside its X button.
+ * - Never lives longer than 3.6 seconds and always fades before it leaves.
  * - Click the X, tap it, or swipe sideways to dismiss an item.
  * - Swipe handling stops on the toast, so it never moves the ship.
  */
 export class Announcer {
+  private readonly host: HTMLElement;
   private readonly stack: HTMLDivElement;
   private readonly live: LiveAnnouncement[] = [];
+  private readonly onResize = (): void => this.place();
 
   constructor(host: HTMLElement) {
+    this.host = host;
     this.stack = document.createElement('div');
     this.stack.className = 'announce-stack';
     this.stack.id = 'announce-stack';
     this.stack.setAttribute('aria-live', 'polite');
     this.stack.setAttribute('aria-label', 'Game announcements');
     host.appendChild(this.stack);
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
+  }
+
+  /**
+   * Drops the stack just under the HUD header (which grows when a boss bar
+   * appears), so the toasts never hide HUD controls or the boss health bar.
+   */
+  private place(): void {
+    const header = this.host.querySelector<HTMLElement>('.hud-header');
+    if (!header) return;
+    const gap = 4;
+    const top = header.getBoundingClientRect().bottom - this.host.getBoundingClientRect().top + gap;
+    this.stack.style.top = `${Math.max(0, Math.round(top))}px`;
   }
 
   public push(input: AnnouncementInput): void {
-    const ttl = Math.max(1200, Math.min(HARD_TTL_MS, input.ttlMs ?? 2600));
+    const ttl = Math.max(1200, Math.min(HARD_TTL_MS, input.ttlMs ?? 2400));
     while (this.live.length >= maxVisible()) {
       const oldest = this.live[0];
       if (!oldest) break;
@@ -125,6 +144,7 @@ export class Announcer {
 
     this.stack.appendChild(el);
     this.live.push(item);
+    this.place();
     // Two frames so the entry transition runs.
     requestAnimationFrame(() => el.classList.add('is-in'));
 
@@ -136,6 +156,13 @@ export class Announcer {
 
   public clear(): void {
     for (const item of [...this.live]) this.remove(item, true);
+  }
+
+  public dispose(): void {
+    this.clear();
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
+    this.stack.remove();
   }
 
   private remove(item: LiveAnnouncement, immediate = false): void {
