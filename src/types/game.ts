@@ -42,14 +42,42 @@ export type EnemyTypeId =
   | 'elite'
   | 'weaver'
   | 'lancer'
-  | 'sentinel';
+  | 'sentinel'
+  | 'skirmisher'
+  | 'artillery'
+  | 'charger'
+  | 'carrier'
+  | 'sower'
+  | 'repair'
+  | 'disruptor'
+  | 'summoner'
+  | 'hunter'
+  | 'guard';
+
+/** Wave-gated strength tier of a hull. V1 is the base version. */
+export type EnemyVariant = 1 | 2 | 3 | 4;
+
+export type EnemyRole =
+  | 'striker'
+  | 'skirmisher'
+  | 'artillery'
+  | 'sniper'
+  | 'support'
+  | 'summoner'
+  | 'bruiser'
+  | 'guard';
 
 export type BossId =
   | 'harbinger'
   | 'devourer'
   | 'eclipse'
   | 'voidWarden'
-  | 'starbreaker';
+  | 'starbreaker'
+  | 'finalFrontier'
+  | 'starNebula'
+  | 'voidRegent'
+  | 'alienKing'
+  | 'ancientOne';
 
 export type PowerUpType =
   | 'healthCell'
@@ -67,7 +95,11 @@ export type MovementPattern =
   | 'circle'
   | 'dive'
   | 'swarm'
-  | 'track';
+  | 'track'
+  | 'skirmish'
+  | 'hover'
+  | 'hunt'
+  | 'flee';
 
 export type SectorThemeId =
   | 'deepSpace'
@@ -78,6 +110,10 @@ export type SectorThemeId =
   | 'unknownSector';
 
 export type ShipClass = 'fighter' | 'interceptor' | 'tank' | 'heavy' | 'support' | 'stealth';
+
+export type GameMode = 'classic' | 'timeAttack' | 'bossRush' | 'adventure' | 'hardcore' | 'training';
+
+export type AdventureEffect = 'comet' | 'blackHole';
 
 export type ProjectileId =
   | 'standard'
@@ -190,6 +226,22 @@ export interface EnemyConfig {
   radius: number;
   primaryColor: string;
   accentColor: string;
+  /** Combat role shown in the Codex. */
+  role?: EnemyRole;
+  /** Attack description shown in the Codex. */
+  attack?: string;
+  /** Special ability text shown in the Codex. */
+  special?: string;
+  /** Hull tier. Missing means V1. */
+  variant?: EnemyVariant;
+  /** Codex key; variants use `id_v2` and so on. */
+  codexId?: string;
+  /** Sprite texture; defaults to `enemy_<id>`. */
+  textureKey?: string;
+  /** Barrier that must be broken before the hull takes damage. */
+  shieldHp?: number;
+  /** Support behaviour handled by the scene. */
+  support?: 'repair' | 'disrupt' | 'summon';
 }
 
 export interface BossConfig {
@@ -204,6 +256,14 @@ export interface BossConfig {
   primaryColor: string;
   accentColor: string;
   coreColor: string;
+  /** Bullet patterns the boss cycles through. */
+  patterns?: string[];
+  /** How many health phases the encounter has. */
+  phases?: number;
+  /** Named special abilities, shown in the Codex and boss warnings. */
+  abilities?: string[];
+  /** Where the boss can be met. */
+  encounter?: string;
 }
 
 export interface CosmeticPalette {
@@ -224,6 +284,20 @@ export interface AchievementDef {
   description: string;
   target: number;
   rewardCoins: number;
+}
+
+export interface AdventureState {
+  sector: number; // 1..5, highest sector the player can attempt
+  wave: number; // 1..11 (11 = boss fight)
+  completed: boolean;
+  totalDeaths: number;
+}
+
+export interface ModeRecord {
+  bestScore: number;
+  bestValue: number; // wave for boss rush / adventure, best self score otherwise
+  runs: number;
+  lastPlayedAt: number;
 }
 
 export interface GameSettings {
@@ -283,10 +357,13 @@ export interface SaveDataV1 {
   selectedProjectileId: ProjectileId;
   discoveredEnemies: string[];
   discoveredBosses: string[];
+  discoveredTurrets: string[];
   shipMastery: Record<string, MasteryState>;
   unlockedTitles: string[];
   selectedTitle: string;
   daily: DailyState;
+  adventure: AdventureState;
+  modeRecords: Record<GameMode, ModeRecord>;
   stats: PlayerStats;
   unlockedAchievements: string[];
   settings: GameSettings;

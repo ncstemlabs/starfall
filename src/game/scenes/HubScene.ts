@@ -5,8 +5,13 @@ import { getCosmeticById } from '../../data/cosmetics';
 import { getShipById } from '../../data/ships';
 import { saveManager } from '../../storage/saveManager';
 import { HubController } from '../../ui/HubController';
+import { IntroScreen } from '../../ui/IntroScreen';
+import { getModeDef } from '../../data/modes';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
+
+/** The cinematic opening plays once per page load. */
+let introSeen = false;
 
 export class HubScene extends Phaser.Scene {
   private bg!: BackgroundRenderer;
@@ -18,6 +23,7 @@ export class HubScene extends Phaser.Scene {
   private thrusterAnimMs = 0;
   private thrusterFrame = 0;
   private readonly thumbCache = new Map<string, string | null>();
+  private intro: IntroScreen | null = null;
 
   constructor() {
     super({ key: 'HubScene' });
@@ -36,7 +42,7 @@ export class HubScene extends Phaser.Scene {
     this.bg.setTheme(sector);
 
     const padX = width * 0.5;
-    const padY = height * 0.22;
+    const padY = height * 0.82;
     this.hangarPadOuter = this.add
       .ellipse(padX, padY + 34, 146, 34, 0x0ea5e9, 0.14)
       .setStrokeStyle(2, 0x38bdf8, 0.78)
@@ -64,10 +70,12 @@ export class HubScene extends Phaser.Scene {
 
     this.ui = new HubController(
       () => {
-        this.scene.start('GameScene', { mode: 'classic' });
+        this.playLaunch(getModeDef('classic').accent, () => this.scene.start('GameScene', { mode: 'classic' }));
       },
       (training) => {
-        this.scene.start('GameScene', { mode: 'training', training });
+        this.playLaunch(getModeDef('training').accent, () =>
+          this.scene.start('GameScene', { mode: 'training', training })
+        );
       },
       (key) => this.textureDataUrl(key),
       (shipId, cosmeticId) => {
@@ -75,9 +83,30 @@ export class HubScene extends Phaser.Scene {
         const cosmetic = getCosmeticById(cosmeticId);
         const key = getShipCosmeticTextureKey(this, ship, cosmetic);
         return this.textureDataUrl(key);
+      },
+      (mode, adventure) => {
+        const launch = (): void => {
+          if (mode === 'adventure' && adventure) {
+            this.scene.start('GameScene', { mode: 'adventure', adventure });
+          } else {
+            this.scene.start('GameScene', { mode });
+          }
+        };
+        this.playLaunch(getModeDef(mode).accent, launch);
       }
     );
     this.ui.mount();
+
+    if (!introSeen) {
+      introSeen = true;
+      this.intro = new IntroScreen({
+        onComplete: () => {
+          this.intro = null;
+          this.ui?.openModeSelect();
+        }
+      });
+      this.intro.mount();
+    }
 
     const onResize = (gameSize: Phaser.Structs.Size) => {
       this.bg?.resize(gameSize.width, gameSize.height);
@@ -86,8 +115,24 @@ export class HubScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off('resize', onResize);
+      this.intro?.unmount();
+      this.intro = null;
       this.ui.unmount();
     });
+  }
+
+  /** Ship-fly-away transition before a mode starts. */
+  private playLaunch(accent: string, done: () => void): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'launch-fx is-on';
+    overlay.style.setProperty('--launch-accent', accent);
+    overlay.innerHTML =
+      '<div class="launch-flash"></div><div class="launch-streak"></div><div class="launch-ship"></div>';
+    document.body.appendChild(overlay);
+    window.setTimeout(() => {
+      done();
+      window.setTimeout(() => overlay.remove(), 260);
+    }, 460);
   }
 
   /** Exports a generated pixel texture as a PNG data URL for Codex/shop thumbnails. */
@@ -126,8 +171,15 @@ export class HubScene extends Phaser.Scene {
     this.bg.update(dtSec, 0.75);
 
     const cx = this.scale.width * 0.5;
-    const baseY = this.scale.height * 0.22;
+    const baseY = this.scale.height * 0.82;
     const bob = Math.sin(this.time.now * 0.0032) * 5;
+
+    // The hub stays clean: the ship only appears in the intro and briefings.
+    const hangarOpen = false;
+    this.previewShip?.setVisible(hangarOpen);
+    this.previewThruster?.setVisible(hangarOpen);
+    this.hangarPadOuter?.setVisible(hangarOpen);
+    this.hangarPadInner?.setVisible(hangarOpen);
 
     if (this.previewShip && this.previewShip.active) {
       const shipCfg = getShipById(state.selectedShipId);

@@ -12,15 +12,30 @@ import { getUpgradeConfig } from '../../data/upgrades';
 import { saveManager } from '../../storage/saveManager';
 import {
   ActivePowerUpState,
+  BossConfig,
   ChallengeKind,
   ControlAction,
   EnemyConfig,
   EnemyTypeId,
+  GameMode,
   PowerUpType,
   RunSummary,
   TrainingConfig,
   TurretTypeId
 } from '../../types/game';
+import { getSectorDef, isSectorBossWave, ADVENTURE_WAVES_PER_SECTOR } from '../../data/adventure';
+import { BOSSES } from '../../data/bosses';
+import { ANCIENT_HULLS } from '../../data/enemies';
+import { Hazards } from '../systems/Hazards';
+import { EndingSequence } from './EndingSequence';
+import {
+  bossRushBoss,
+  bossRushCount,
+  challengeChance,
+  challengesAllowed,
+  modeWaveRules
+} from './GameModes';
+import { BOSS_RUSH_BONUS_STATS, BOSS_RUSH_WAVE_HEAL, TIME_ATTACK_MS } from './modeConstants';
 import { ENEMIES } from '../../data/enemies';
 import { ABILITY_ICONS, POWERUP_ICONS, UI_ICONS } from '../../ui/icons';
 import { formatKeyLabel } from '../../ui/keyLabels';
@@ -31,6 +46,7 @@ import { PlayerShip } from '../entities/PlayerShip';
 import { PowerUpDrop } from '../entities/PowerUpDrop';
 import { Projectile } from '../entities/Projectile';
 import { Turret, TurretLaserHitCheck, TurretShotRequest } from '../entities/Turret';
+import { BossSpecialSet } from '../entities/BossSpecials';
 import { AbilityController } from '../systems/AbilityController';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
 import { ObjectPool } from '../systems/ObjectPool';
@@ -67,6 +83,9 @@ interface HudElements {
   bossFill: HTMLElement;
   announce: HTMLElement;
   modalHost: HTMLElement;
+  countdownEl: HTMLElement | null;
+  scoreEl: HTMLElement | null;
+  bossExtra: HTMLElement | null;
   abilityBtns: {
     btn: HTMLButtonElement;
     status: HTMLElement;
@@ -181,6 +200,12 @@ export class GameScene extends Phaser.Scene {
   private enemyBullets!: ObjectPool<Projectile>;
   private enemies!: ObjectPool<Enemy>;
   private turrets!: ObjectPool<Turret>;
+  private bossSpecials!: BossSpecialSet;
+  private bossSpecialTimerMs = 0;
+  private supportPulseMs = 0;
+  private abilityLockMs = 0;
+  private bossGuardsAlive = 0;
+  private fractureTickMs = 0;
   private powerUps!: ObjectPool<PowerUpDrop>;
   private coinsPool: CoinPickup[] = [];
   private particlesPool: ParticleItem[] = [];
@@ -213,8 +238,23 @@ export class GameScene extends Phaser.Scene {
   private playerLaserTickMs = 0;
 
   // Run mode & training
-  private mode: 'classic' | 'training' = 'classic';
+  private mode: GameMode = 'classic';
   private incomingTraining: TrainingConfig | null = null;
+  private incomingAdventure: { sector: number; wave: number } | null = null;
+
+  // Mode state
+  private timeAttackRemainingMs = TIME_ATTACK_MS;
+  private lastTimerSecond = -1;
+  private runScore = 0;
+  private bossQueue: { cfg: BossConfig; hpMult: number; shieldMult: number; delayMs: number }[] = [];
+  private bossSpawnDelayMs = 0;
+  private bossWaveTotal = 1;
+  private sector = 1;
+  private adventureWave = 1;
+  private adventureCleared = false;
+  private hazards: Hazards | null = null;
+  private sectorSummonTimerMs = 2600;
+  private aimSlowMs = 0;
   private get trainingConfig(): TrainingConfig | null {
     return this.incomingTraining;
   }
@@ -288,7 +328,7 @@ export class GameScene extends Phaser.Scene {
 
   private hudRoot!: HTMLDivElement;
   private hudEls: HudElements | null = null;
-  private renderedModalMode: 'none' | 'paused' | 'gameover' = 'none';
+  private renderedModalMode: 'none' | 'paused' | 'gameover' | 'timeUp' | 'sectorClear' = 'none';
   private lastHudWave = -1;
   private lastHudRemaining = -1;
   private lastHudCoins = -1;
@@ -305,9 +345,17 @@ export class GameScene extends Phaser.Scene {
     super({ key: 'GameScene' });
   }
 
-  public init(data?: { mode?: 'classic' | 'training'; training?: TrainingConfig }): void {
-    this.mode = data?.mode === 'training' ? 'training' : 'classic';
+  public init(data?: {
+    mode?: GameMode;
+    training?: TrainingConfig;
+    adventure?: { sector: number; wave: number };
+  }): void {
+    const mode = data?.mode ?? 'classic';
+    this.mode = (['classic', 'timeAttack', 'bossRush', 'adventure', 'hardcore', 'training'] as GameMode[]).includes(mode)
+      ? mode
+      : 'classic';
     this.incomingTraining = data?.training ?? null;
+    this.incomingAdventure = data?.adventure ?? null;
   }
 
   public create(): void {
@@ -315,11 +363,14 @@ export class GameScene extends Phaser.Scene {
     if (this.mode === 'classic') saveManager.ensureDailyFresh();
     const state = saveManager.getState();
     this.cameras.main.fadeIn(180, 2, 4, 14);
+    this.aimSlowMs = 0;
+    this.lastTimerSecond = -1;
 
     this.runCoinsEarned = 0;
     this.runEnemiesDefeated = 0;
     this.runBossesDefeated = 0;
     this.runDurationMs = 0;
+    this.runScore = 0;
     this.reviveUsed = false;
     this.isPaused = false;
     this.isGameOver = false;
@@ -368,6 +419,14 @@ export class GameScene extends Phaser.Scene {
     this.nukeFlashEl = null;
     this.trainingSpawnTimerMs = 0;
     this.trainingBossSpawned = false;
+    this.timeAttackRemainingMs = TIME_ATTACK_MS;
+    this.bossQueue = [];
+    this.bossSpawnDelayMs = 0;
+    this.bossWaveTotal = 1;
+    this.adventureCleared = false;
+    this.hazards?.clear();
+    this.hazards = null;
+    if (this.mode === 'adventure' || this.incomingAdventure) this.initAdventureRun();
 
     const isTraining = this.mode === 'training';
     if (!isTraining) {
@@ -409,7 +468,9 @@ export class GameScene extends Phaser.Scene {
 
     let maxHp = shipCfg.baseHp + state.upgrades.maxHealth * hpUp.perLevelValue;
     if (this.dailyModifier === 'fragileHull') maxHp = Math.round(maxHp * 0.85);
-    const maxShield = shipCfg.baseShield + state.upgrades.maxShield * shUp.perLevelValue;
+    if (this.mode === 'bossRush') maxHp += BOSS_RUSH_BONUS_STATS;
+    let maxShield = shipCfg.baseShield + state.upgrades.maxShield * shUp.perLevelValue;
+    if (this.mode === 'bossRush') maxShield += BOSS_RUSH_BONUS_STATS;
     const shieldRedUp = getUpgradeConfig('shieldReduction');
     const totalShieldReduction = Math.min(
       0.7,
@@ -419,7 +480,9 @@ export class GameScene extends Phaser.Scene {
     const fireRateMult = 1 + state.upgrades.firingSpeed * (spdUp.perLevelValue / 100);
     const fireIntervalMs = shipCfg.fireIntervalMs / fireRateMult;
     const moveSpeed = shipCfg.moveSpeed + state.upgrades.moveSpeed * movUp.perLevelValue;
-    const shieldRegenPerSec = (state.upgrades.shieldRegen ?? 0) * shRegenUp.perLevelValue;
+    const shieldRegenBase = (state.upgrades.shieldRegen ?? 0) * shRegenUp.perLevelValue;
+    // Boss Rush has double the normal health regeneration.
+    const shieldRegenPerSec = this.mode === 'bossRush' ? shieldRegenBase + 1.2 : shieldRegenBase;
 
     this.critChance = Math.min(0.4, ((state.upgrades.critChance ?? 0) * critUp.perLevelValue) / 100);
     this.bulletBusterMult = 1 + ((state.upgrades.bulletBuster ?? 0) * flakUp.perLevelValue) / 100;
@@ -476,6 +539,28 @@ export class GameScene extends Phaser.Scene {
     );
     this.enemies = new ObjectPool<Enemy>(() => new Enemy(this), 14, 30);
     this.turrets = new ObjectPool<Turret>(() => new Turret(this), 3, 4);
+    this.bossSpecials = new BossSpecialSet(this, {
+      onRiftShot: (x, y, angle, damage) => {
+        if (x < 0) return;
+        this.enemyBullets.acquire(
+          x,
+          y,
+          Math.cos(angle) * 300,
+          Math.sin(angle) * 300,
+          damage,
+          false,
+          'proj_enemy',
+          undefined,
+          false,
+          undefined,
+          undefined,
+          Math.round(16 * Math.min(2.2, 1 + (this.waveMgr.currentWave - 1) * 0.06)),
+          false
+        );
+      },
+      onBurst: (x, y, color) => this.spawnBurst(x, y, color, 8),
+      onToast: (title, body, accent) => this.showChallengeBanner(title, body, 3000, accent)
+    });
     this.powerUps = new ObjectPool<PowerUpDrop>(
       () => new PowerUpDrop(this),
       4,
@@ -487,6 +572,7 @@ export class GameScene extends Phaser.Scene {
     const runEquipped = isTraining && this.incomingTraining
       ? this.incomingTraining.abilities
       : state.equippedAbilities;
+    if (this.mode === 'adventure') this.initHazards();
     this.abilities = new AbilityController(
       runEquipped.slice(0, Math.max(1, shipCfg.abilitySlots)),
       cooldownScale
@@ -494,6 +580,8 @@ export class GameScene extends Phaser.Scene {
     this.waveMgr = new WaveManager();
     if (isTraining) {
       this.startTrainingArena();
+    } else if (this.mode === 'adventure') {
+      this.beginAdventureWave(this.adventureWave);
     } else {
       this.beginWave(1);
     }
@@ -674,7 +762,7 @@ export class GameScene extends Phaser.Scene {
       );
       if (enemy) {
         enemy.reducedFlashing = state.settings.reducedFlashing;
-        this.discoverEnemy(cfg.id);
+        this.discoverEnemy(cfg.codexId ?? cfg.id);
       }
     });
   }
@@ -761,8 +849,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   private beginWave(waveNumber: number): void {
+    if (this.mode === 'adventure') {
+      this.beginAdventureWave(waveNumber);
+      return;
+    }
+    const bossWave =
+      this.mode === 'bossRush' ? true : waveNumber > 0 && this.isModeBossWave(waveNumber);
     this.endChallenge(false);
-    this.waveMgr.startWave(waveNumber);
+    if (this.mode === 'bossRush') {
+      this.beginBossRushWave(waveNumber);
+      return;
+    }
+    this.waveMgr.startWave(waveNumber, modeWaveRules(this.mode, waveNumber, 1));
     this.bg.setTheme(this.waveMgr.getSectorTheme());
     this.wavePulseTimerMs = 1400;
     this.trackDailyWave(waveNumber);
@@ -774,8 +872,11 @@ export class GameScene extends Phaser.Scene {
       saveManager.persist(state);
     }
 
-    // Challenge events unlock after wave 10 with a 5% roll and 10s warning.
-    if (waveNumber > 10 && Math.random() < 0.05) {
+    this.bossWaveTotal = 1;
+
+    // Challenge events: 5% after wave 10 in Classic, 50% in Hardcore.
+    const chance = challengeChance(this.mode);
+    if (challengesAllowed(this.mode, waveNumber, bossWave) && Math.random() < chance) {
       this.challengeOffer = Phaser.Utils.Array.GetRandom(CHALLENGE_KINDS) as ChallengeKind;
       this.challengeWarningMs = 10000;
       const info = CHALLENGE_INFO[this.challengeOffer];
@@ -786,7 +887,7 @@ export class GameScene extends Phaser.Scene {
       this.challengeWarningMs = 0;
     }
 
-    if (this.waveMgr.isBossWave(waveNumber)) {
+    if (bossWave) {
       const bossCfg = getBossForWave(waveNumber);
       this.boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing);
       this.discoverBoss(bossCfg.id);
@@ -854,6 +955,7 @@ export class GameScene extends Phaser.Scene {
     const turret = this.turrets.acquire(chosenX, chosenY, kind, this.waveMgr.getHpScale());
     if (turret) {
       turret.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+      this.discoverTurret(kind);
     }
   }
 
@@ -935,9 +1037,20 @@ export class GameScene extends Phaser.Scene {
     );
     this.player.updateTimersAndRegen(dtMs, overdriveActive);
 
-    if (this.mode === 'classic') this.updateChallengeState(dtMs);
+    if (this.mode === 'classic' || this.mode === 'hardcore') this.updateChallengeState(dtMs);
+    if (this.aimSlowMs > 0) {
+      this.aimSlowMs = Math.max(0, this.aimSlowMs - dtMs);
+      this.player.slowFactor = this.aimSlowMs > 0 ? 0.55 : 1;
+    } else if (this.player.slowFactor !== 1) {
+      this.player.slowFactor = 1;
+    }
+    if (this.mode === 'adventure') {
+      this.applyEnemyTimeScale(this.aimSlowMs > 0 ? 0.6 : 1);
+    }
+    this.updateModeTimers(dtMs);
     this.updateFallout(dtMs);
     this.updateGravityWells(dtMs);
+    this.updateModeWaves(dtMs);
 
     if (this.shockwaveTimerMs > 0 && this.shockwaveRing) {
       this.shockwaveTimerMs = Math.max(0, this.shockwaveTimerMs - dtMs);
@@ -959,13 +1072,18 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayerLaserBeam(dtMs);
     this.updateOrbitalDrones(dtMs);
 
-    // Wave spawning & transition (classic), or free-play spawning in training.
+    // Wave spawning & transition, or free-play spawning in training.
     if (this.mode === 'training') {
       this.updateTraining(dtMs);
     } else if (this.waveTransitionTimerMs > 0) {
       this.waveTransitionTimerMs -= dtMs;
       if (this.waveTransitionTimerMs <= 0) {
-        this.beginWave(this.waveMgr.currentWave + 1);
+        if (this.mode === 'adventure' && this.adventureCleared) {
+          // Sector already cleared: the next step is chosen on the result screen.
+          this.waveTransitionTimerMs = 0;
+        } else {
+          this.beginWave(this.waveMgr.currentWave + 1);
+        }
       }
     } else {
       this.waveMgr.tickSpawn(
@@ -974,6 +1092,11 @@ export class GameScene extends Phaser.Scene {
         (configs, formation) => this.spawnFormation(configs, formation)
       );
       this.maybeSpawnTurret(dtMs * enemyTimeScale);
+    }
+
+    // Campaign hazards: comets and black holes push the player around.
+    if (this.hazards) {
+      this.hazards.update(dtMs, this.player.sprite.x, this.player.sprite.y, this.player.radius, !this.isPaused);
     }
 
     // Update enemies, turrets & boss
@@ -1042,6 +1165,26 @@ export class GameScene extends Phaser.Scene {
       );
     });
 
+    this.updateEnemySupport(dtMs);
+
+    // Black holes drag enemy fire off its course.
+    const holes = this.hazards?.getHoles();
+    if (holes && holes.length > 0) {
+      this.enemyBullets.forEachActive((b) => {
+        for (const hole of holes) {
+          if (!hole.active) continue;
+          const dx = hole.x - b.sprite.x;
+          const dy = hole.y - b.sprite.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 6 && dist <= hole.radius * 1.8) {
+            const pull = (1 - dist / (hole.radius * 1.8)) * 170 * dtSec;
+            b.sprite.x += (dx / dist) * pull;
+            b.sprite.y += (dy / dist) * pull;
+          }
+        }
+      });
+    }
+
     this.turrets.forEachActive((turret) => {
       turret.update(
         dtMs,
@@ -1066,6 +1209,20 @@ export class GameScene extends Phaser.Scene {
         (sx, sy) => this.spawnBossEscort(sx, sy),
         enemyTimeScale
       );
+    }
+    this.bossSpecials.update(dtMs, px, py, this.boss?.sprite.x ?? 0, this.boss?.sprite.y ?? 0);
+    this.updateBossSpecialTimer(dtMs);
+    this.abilityLockMs = Math.max(0, this.abilityLockMs - dtMs);
+
+    // Reality Fracture damages the player while they stand in a zone.
+    if (this.bossSpecials.playerInFracture(px, py)) {
+      this.fractureTickMs += dtMs;
+      if (this.fractureTickMs >= 500) {
+        this.fractureTickMs = 0;
+        this.damagePlayer(9);
+      }
+    } else {
+      this.fractureTickMs = 0;
     }
 
     // Update projectiles, powerups, coins, particles
@@ -1097,15 +1254,38 @@ export class GameScene extends Phaser.Scene {
     const activeEnemyCount = this.enemies.getActiveItems().length;
     const bossAlive = Boolean(this.boss && this.boss.active);
     if (
-      this.mode === 'classic' &&
+      this.mode !== 'training' &&
       this.waveTransitionTimerMs <= 0 &&
+      this.bossQueue.length === 0 &&
+      this.bossSpawnDelayMs <= 0 &&
       !this.waveMgr.waveClearTriggered &&
       this.waveMgr.spawnedCount >= this.waveMgr.totalEnemiesToSpawn &&
       activeEnemyCount === 0 &&
+      this.turrets.getActiveItems().length === 0 &&
       !bossAlive
     ) {
       this.waveMgr.waveClearTriggered = true;
       this.waveTransitionTimerMs = BALANCE.WAVE_TRANSITION_MS;
+      if (this.mode === 'adventure') {
+        this.onAdventureWaveCleared();
+        this.justPressedKeys.clear();
+        this.renderHud();
+        return;
+      }
+      if (this.mode === 'bossRush') {
+        this.onBossRushWaveCleared(this.waveMgr.currentWave);
+        this.justPressedKeys.clear();
+        this.renderHud();
+        return;
+      }
+      if (this.mode === 'hardcore' || this.mode === 'timeAttack') {
+        this.addScore(400 + this.waveMgr.currentWave * 80);
+        this.grantCoins(30 + this.waveMgr.currentWave * 8);
+        if (this.mode === 'hardcore') this.saveProgressNow();
+        this.justPressedKeys.clear();
+        this.renderHud();
+        return;
+      }
       const bonusCoins = 20 + this.waveMgr.currentWave * 6;
       this.grantCoins(bonusCoins);
       if (this.activeChallenge) {
@@ -1179,6 +1359,7 @@ export class GameScene extends Phaser.Scene {
     ) {
       this.damageBoss(beamDmg);
     }
+
   }
 
   private updateOrbitalDrones(dtMs: number): void {
@@ -1259,7 +1440,7 @@ export class GameScene extends Phaser.Scene {
     if (this.isActionDown('down') || this.cursors?.down.isDown || this.keys?.S.isDown) dy += 1;
 
     const speedMult = this.abilities.isActive('overdrive') ? 1.35 : 1.0;
-    const speed = this.player.moveSpeed * speedMult;
+    const speed = this.player.moveSpeed * speedMult * this.player.slowFactor;
 
     if (dx !== 0 || dy !== 0) {
       const len = Math.hypot(dx, dy);
@@ -1372,6 +1553,11 @@ export class GameScene extends Phaser.Scene {
 
   public triggerAbilitySlot(index: number): void {
     if (this.isPaused || this.isGameOver) return;
+    if (this.abilityLockMs > 0) {
+      this.showChallengeBanner('SYSTEM JAMMED', 'A Jammer Wraith locked your powers.', 900, '#a78bfa');
+      soundEngine.playHit();
+      return;
+    }
     const activated = this.abilities.tryActivate(index);
     if (!activated) return;
 
@@ -1570,11 +1756,141 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private discoverEnemy(id: EnemyTypeId): void {
-    if (this.mode !== 'classic') return;
+  private discoverEnemy(id: string): void {
+    if (this.mode === 'training') return;
     const state = saveManager.getState();
     if (!state.discoveredEnemies.includes(id)) {
       state.discoveredEnemies.push(id);
+      saveManager.persistDeferred(state);
+    }
+  }
+
+  /** Repairs, EMP pulses and hatches from support hulls. */
+  private updateEnemySupport(dtMs: number): void {
+    const list = this.enemies.getActiveItems();
+    if (list.length === 0) return;
+
+    for (const enemy of list) {
+      if (!enemy.active) continue;
+      if (enemy.takeDisruptRequest()) {
+        this.abilityLockMs = Math.max(this.abilityLockMs, 1400);
+        this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xa78bfa, 10);
+      }
+      if (enemy.takeSummonRequest()) {
+        for (let i = 0; i < 2; i++) {
+          if (this.enemies.getActiveItems().length >= 28) break;
+          const cfg = this.waveMgr.configFor('swarm');
+          this.enemies.acquire(
+            Phaser.Math.Clamp(enemy.sprite.x + Phaser.Math.Between(-40, 40), 30, this.scale.width - 30),
+            enemy.sprite.y + 22,
+            cfg,
+            this.waveMgr.getHpScale(),
+            this.waveMgr.getSpeedScale(),
+            this.waveMgr.getFireIntervalScale(),
+            this.waveMgr.getProjectileSpeedScale(),
+            true,
+            true
+          );
+          this.waveMgr.totalEnemiesToSpawn += 1;
+          this.waveMgr.spawnedCount += 1;
+        }
+        this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0x4ade80, 10);
+      }
+    }
+
+    this.supportPulseMs = Math.max(0, this.supportPulseMs - dtMs);
+    if (this.supportPulseMs > 0) return;
+    this.supportPulseMs = 1400;
+
+    for (const healer of list) {
+      if (!healer.active || healer.support !== 'repair') continue;
+      let best: Enemy | null = null;
+      let bestRatio = 0.98;
+      for (const ally of list) {
+        if (ally === healer || !ally.active) continue;
+        if (Math.hypot(ally.sprite.x - healer.sprite.x, ally.sprite.y - healer.sprite.y) > 230) continue;
+        const ratio = ally.hp / ally.maxHp;
+        if (ratio < bestRatio) {
+          bestRatio = ratio;
+          best = ally;
+        }
+      }
+      if (best) {
+        best.heal(Math.round(best.maxHp * 0.14));
+        this.spawnBurst(best.sprite.x, best.sprite.y, 0x86efac, 5);
+      }
+    }
+  }
+
+  /** Schedules the Adventure boss set-piece ability. */
+  private updateBossSpecialTimer(dtMs: number): void {
+    if (this.bossSpecialTimerMs > 0) {
+      this.bossSpecialTimerMs -= dtMs;
+      return;
+    }
+    if (this.mode !== 'adventure' || !this.boss || !this.boss.active) return;
+
+    const def = getSectorDef(this.sector);
+    const px = this.player.sprite.x;
+    const py = this.player.sprite.y;
+    const phase2 = this.boss.phase2;
+    const x = this.boss.sprite.x;
+    const y = this.boss.sprite.y;
+    const power = 1 + (this.sector - 1) * 0.22 + (phase2 ? 0.3 : 0);
+    this.bossSpecialTimerMs = phase2 ? 7600 : 10800;
+
+    switch (def.bossId) {
+      case 'finalFrontier':
+        this.bossSpecials.castLockdown(x, y, power, def.accent);
+        break;
+      case 'starNebula':
+        this.bossSpecials.castEcho(x, y, 'boss_starNebula', def.accent, px, py);
+        break;
+      case 'voidRegent':
+        this.bossSpecials.castRift(def.accent, px);
+        break;
+      case 'alienKing': {
+        this.bossGuardsAlive = 3;
+        for (let i = 0; i < 3; i++) {
+          const angle = -Math.PI / 2 + (Math.PI * 2 * i) / 3;
+          this.spawnBossGuard(
+            x + Math.cos(angle) * 96,
+            Phaser.Math.Clamp(y + Math.sin(angle) * 60, 90, this.scale.height * 0.5)
+          );
+        }
+        this.showChallengeBanner('ROYAL GUARD', 'Three Praetorians shield the King. Break them.', 3000, '#22c55e');
+        soundEngine.playBossWarning();
+        break;
+      }
+      case 'ancientOne':
+      default:
+        this.bossSpecials.castFracture(def.accent, px, py, phase2 ? 4 : 3);
+        break;
+    }
+  }
+
+  private spawnBossGuard(x: number, y: number): void {
+    if (this.enemies.getActiveItems().length >= 26) return;
+    const cfg = this.waveMgr.configFor('guard');
+    this.enemies.acquire(
+      Phaser.Math.Clamp(x, cfg.radius + 16, this.scale.width - cfg.radius - 16),
+      Phaser.Math.Clamp(y, 70, this.scale.height * 0.5),
+      cfg,
+      this.waveMgr.getHpScale() * 1.1,
+      this.waveMgr.getSpeedScale(),
+      this.waveMgr.getFireIntervalScale(),
+      this.waveMgr.getProjectileSpeedScale(),
+      true,
+      true
+    );
+    this.discoverEnemy(cfg.codexId ?? cfg.id);
+  }
+
+  private discoverTurret(id: string): void {
+    if (this.mode === 'training') return;
+    const state = saveManager.getState();
+    if (!state.discoveredTurrets.includes(id)) {
+      state.discoveredTurrets.push(id);
       saveManager.persistDeferred(state);
     }
   }
@@ -2256,6 +2572,15 @@ export class GameScene extends Phaser.Scene {
         });
       }
 
+      // 2b. Player bullet vs boss pylons and echo decoys
+      if (!consumed && this.bossSpecials) {
+        if (this.bossSpecials.hitPylon(bullet.sprite.x, bullet.sprite.y, bullet.radius, bullet.damage)) {
+          consumed = !bullet.piercing;
+        } else if (this.bossSpecials.absorbEcho(bullet.sprite.x, bullet.sprite.y, bullet.radius)) {
+          consumed = !bullet.piercing;
+        }
+      }
+
       // 3. Player bullet vs Enemies
       if (!consumed) {
         this.enemies.forEachActive((enemy) => {
@@ -2307,15 +2632,42 @@ export class GameScene extends Phaser.Scene {
       }
     });
 
-    // Enemies vs Player
+    // Ship-to-ship contact: both hulls take damage. Neither side dies instantly
+    // unless it is already near death.
     this.enemies.forEachActive((enemy) => {
       if (!enemy.active) return;
       const dist = Math.hypot(enemy.sprite.x - px, enemy.sprite.y - py);
       if (dist <= enemy.radius + this.player.radius * 0.8) {
-        this.damagePlayer(enemy.damage);
-        this.damageEnemy(enemy, enemy.hp);
+        if (this.player.invulnTimerMs > 0) return;
+        // A ram costs both hulls. The player loses a slice of max HP plus the
+        // enemy's own damage, and the enemy loses a third of its hull.
+        const ramToPlayer = Math.round(this.player.maxHp * 0.1) + enemy.ramDamage;
+        this.damagePlayer(ramToPlayer);
+        this.damageEnemy(enemy, Math.max(6, Math.round(enemy.maxHp * 0.35) + this.player.baseDamage * 0.5));
+        this.spawnBurst((enemy.sprite.x + px) * 0.5, (enemy.sprite.y + py) * 0.5, 0xffffff, 12);
+        this.triggerShockwave((enemy.sprite.x + px) * 0.5, (enemy.sprite.y + py) * 0.5, 0xf87171);
+        if (this.isModeBossWave(this.waveMgr.currentWave) && this.boss && this.boss.active) {
+          this.damageBoss(this.player.baseDamage);
+        }
+        const state = saveManager.getState();
+        if (state.settings.shakeLevel !== 'off') {
+          this.cameras.main.shake(120, state.settings.shakeLevel === 'low' ? 0.004 : 0.009);
+        }
       }
     });
+
+    // Bosses also ram: contact costs the player and the boss a little hull.
+    if (this.boss && this.boss.active) {
+      const dist = Math.hypot(this.boss.sprite.x - px, this.boss.sprite.y - py);
+      if (dist <= this.boss.radius + this.player.radius * 0.9 && this.player.invulnTimerMs <= 0) {
+        const bossRam = Math.max(8, Math.round(this.player.maxHp * 0.15));
+        if (this.player.hp > bossRam + 2) {
+          this.player.hp = Math.max(1, this.player.hp - bossRam);
+        }
+        this.player.invulnTimerMs = 650;
+        this.damageBoss(Math.round(this.player.baseDamage * 1.5));
+      }
+    }
 
     // Turrets vs Player collision
     this.turrets.forEachActive((turret) => {
@@ -2379,12 +2731,19 @@ export class GameScene extends Phaser.Scene {
       this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 3);
       return;
     }
-    enemy.hp -= amount * this.enemyArmorMult;
+    const hullDamage = enemy.absorbDamage(amount * this.enemyArmorMult);
+    enemy.hp -= hullDamage;
     enemy.flashHit();
     soundEngine.playHit();
     this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 5);
 
     if (enemy.hp <= 0) {
+      if (enemy.config.id === 'guard' && this.bossGuardsAlive > 0) {
+        this.bossGuardsAlive -= 1;
+        if (this.bossGuardsAlive === 0 && this.boss) {
+          this.showChallengeBanner('ROYAL GUARD BROKEN', 'The King is exposed. Press the attack.', 2600, '#22c55e');
+        }
+      }
       const ex = enemy.sprite.x;
       const ey = enemy.sprite.y;
       const reward = enemy.coinReward;
@@ -2393,8 +2752,19 @@ export class GameScene extends Phaser.Scene {
       enemy.deactivate();
       this.waveMgr.defeatedCount += 1;
       this.runEnemiesDefeated += 1;
+      this.addScore(enemy.scoreValue);
 
-      if (this.mode === 'classic') {
+      if (this.mode === 'hardcore') {
+        this.spawnCoins(ex, ey, Math.max(1, Math.round(reward * 0.8)));
+        this.rollPowerUpDrop(ex, ey, dropChance * 0.8);
+        this.saveDeferredProgress();
+      } else if (this.mode === 'timeAttack' || this.mode === 'adventure') {
+        this.spawnCoins(ex, ey, reward);
+        this.rollPowerUpDrop(ex, ey, dropChance);
+        this.saveDeferredProgress();
+      }
+
+      if (this.mode === 'classic' || this.mode === 'hardcore') {
         const state = saveManager.getState();
         state.stats.totalEnemiesDefeated += 1;
         this.trackDailyKill();
@@ -2412,41 +2782,49 @@ export class GameScene extends Phaser.Scene {
 
   private damageBoss(amount: number): void {
     if (!this.boss || !this.boss.active) return;
-    this.boss.hp -= amount;
+    let mult = this.bossSpecials?.bossDamageMultiplier ?? 1;
+    if (this.bossGuardsAlive > 0) mult *= 0.55;
+    this.boss.applyDamage(amount * mult);
     this.boss.flashHit();
     soundEngine.playHit();
     this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xf43f5e, 6);
 
     if (this.boss.hp <= 0) {
+      this.addScore(4000 + this.waveMgr.currentWave * 200);
       const bx = this.boss.sprite.x;
       const by = this.boss.sprite.y;
       const reward = this.boss.config.coinReward;
       const drops = this.boss.config.dropCount;
 
+      const bossId = this.boss.config.id;
       this.boss.destroy();
       this.boss = null;
+      this.bossSpecials?.clear();
+      this.bossGuardsAlive = 0;
       this.runBossesDefeated += 1;
 
       const state = saveManager.getState();
-      if (this.mode === 'classic') {
+      if (this.mode !== 'training') {
         state.stats.totalBossesDefeated += 1;
-        this.trackDailyBoss();
+        this.discoverBoss(bossId);
+        if (this.mode === 'classic' || this.mode === 'hardcore') this.trackDailyBoss();
         this.addShipMasteryXp(80);
         evaluateAchievements(state);
         saveManager.persist(state);
       }
 
+      const settings = state.settings;
       soundEngine.playExplosion(true);
-      if (state.settings.shakeLevel !== 'off') {
-        const strength = state.settings.shakeLevel === 'low' ? 0.006 : 0.012;
+      if (settings.shakeLevel !== 'off') {
+        const strength = settings.shakeLevel === 'low' ? 0.006 : 0.012;
         this.cameras.main.shake(380, strength);
       }
       this.triggerShockwave(bx, by, 0xfacc15);
       this.spawnBurst(bx, by, 0xfacc15, 28);
-      if (this.mode === 'classic') {
+      if (this.mode !== 'training') {
         this.spawnCoins(bx, by, reward * this.challengeRewardMult);
-        for (let i = 0; i < drops; i++) {
-          this.rollPowerUpDrop(bx + (i - 1) * 20, by, 1.0);
+        for (let i = 0; i < Math.min(6, drops); i++) {
+          this.rollPowerUpDrop(bx + (i - 2) * 20, by, 1.0);
         }
         this.saveProgressNow();
       }
@@ -2478,9 +2856,38 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (res.died) {
-      this.isGameOver = true;
-      this.saveProgressNow();
+      this.onPlayerDied();
     }
+  }
+
+  /** Mode-aware death handling: Hardcore and Adventure end the run right away. */
+  private onPlayerDied(): void {
+    this.isGameOver = true;
+    this.pointerActive = false;
+    this.showModalKind = 'gameover';
+    this.saveModeResult();
+    if (this.mode === 'adventure') {
+      const state = saveManager.getState();
+      const bossFight =
+        this.adventureWave > ADVENTURE_WAVES_PER_SECTOR || Boolean(this.boss && this.boss.active);
+      state.adventure.sector = this.sector;
+      // Death on a normal wave restarts the sector; death on a boss lets you retry it.
+      state.adventure.wave = bossFight ? ADVENTURE_WAVES_PER_SECTOR + 1 : 1;
+      state.adventure.totalDeaths += 1;
+      saveManager.persist(state);
+    }
+    this.saveProgressNow();
+    soundEngine.setMusicMode('hub');
+  }
+
+  private saveDeferredProgress(): void {
+    if (this.mode === 'training') return;
+    const state = saveManager.getState();
+    const wave = this.mode === 'adventure' ? this.adventureWave : this.waveMgr.currentWave;
+    if (this.mode === 'classic' || this.mode === 'hardcore') {
+      if (wave > state.stats.highestWave) state.stats.highestWave = wave;
+    }
+    saveManager.persistDeferred(state);
   }
 
   private saveProgressNow(): void {
@@ -2494,6 +2901,8 @@ export class GameScene extends Phaser.Scene {
     evaluateAchievements(state);
     saveManager.persist(state);
   }
+
+  private showModalKind: 'none' | 'paused' | 'gameover' | 'timeUp' | 'sectorClear' = 'none';
 
   private toggleMusicMute(): void {
     const state = saveManager.getState();
@@ -2524,16 +2933,19 @@ export class GameScene extends Phaser.Scene {
       this.pointerTargetY = null;
       this.saveProgressNow();
     }
+    soundEngine.setMusicPaused(this.isPaused);
     this.renderHud();
   }
 
   private exitToHub(): void {
     this.saveProgressNow();
+    // Quitting still counts as a run so records and best scores stay honest.
+    if (!this.isGameOver) this.saveModeResult();
     this.scene.start('HubScene');
   }
 
   private attemptRevive(): void {
-    if (this.reviveUsed) return;
+    if (this.reviveUsed || !this.canRevive()) return;
     const cost = calculateReviveCost(this.waveMgr.currentWave);
     const state = saveManager.getState();
     if (state.coins < cost) return;
@@ -2543,6 +2955,7 @@ export class GameScene extends Phaser.Scene {
 
     this.reviveUsed = true;
     this.isGameOver = false;
+    this.showModalKind = 'none';
     this.player.revive();
     this.enemyBullets.forEachActive((b) => b.deactivate());
     soundEngine.playPurchase();
@@ -2585,11 +2998,13 @@ export class GameScene extends Phaser.Scene {
       <div class="hud-header">
         <div class="hud-top">
           <div id="hud-wave-badge" class="hud-wave-badge">
+            <span id="hud-countdown" class="hud-countdown" hidden></span>
             <span class="wave-tag">W<strong id="hud-wave">1</strong></span>
             <span class="hostile-sep">•</span>
             <span class="hostile-count" title="Remaining Hostiles"><strong id="hud-remaining">0</strong></span>
           </div>
           <div class="hud-right-group">
+            <span id="hud-score" class="hud-score-mini" hidden>0</span>
             <div class="hud-coin-mini">${UI_ICONS.coin}<strong id="hud-coins">0</strong></div>
             <button type="button" id="hud-pause-btn" class="hud-icon-btn" title="Pause (ESC)" aria-label="Pause">${UI_ICONS.pause}</button>
           </div>
@@ -2620,6 +3035,7 @@ export class GameScene extends Phaser.Scene {
           <div class="bar-track boss-track">
             <div id="hud-boss-fill" class="bar-fill boss-fill" style="width:100%"></div>
           </div>
+          <div id="hud-boss-extra" class="boss-extra-row" hidden></div>
         </div>
       </div>
       <div class="hud-bottom-wrap">
@@ -2679,8 +3095,18 @@ export class GameScene extends Phaser.Scene {
       bossFill: this.hudRoot.querySelector<HTMLElement>('#hud-boss-fill')!,
       announce: this.hudRoot.querySelector<HTMLElement>('#hud-announce')!,
       modalHost: this.hudRoot.querySelector<HTMLElement>('#hud-modal-host')!,
+      countdownEl: this.hudRoot.querySelector<HTMLElement>('#hud-countdown'),
+      scoreEl: this.hudRoot.querySelector<HTMLElement>('#hud-score'),
+      bossExtra: this.hudRoot.querySelector<HTMLElement>('#hud-boss-extra'),
       abilityBtns
     };
+
+    if (this.hudEls.countdownEl && this.mode === 'timeAttack') {
+      this.hudEls.countdownEl.hidden = false;
+    }
+    if (this.hudEls.scoreEl && this.mode !== 'classic' && this.mode !== 'training') {
+      this.hudEls.scoreEl.hidden = false;
+    }
 
     this.renderHud();
   }
@@ -2704,22 +3130,39 @@ export class GameScene extends Phaser.Scene {
         this.lastHudWave = -2;
         els.wave.textContent = '∞';
       }
-    } else if (wave !== this.lastHudWave) {
-      this.lastHudWave = wave;
-      els.wave.textContent = String(wave);
+    } else {
+      const shownWave = this.mode === 'adventure' ? this.adventureWave : wave;
+      if (shownWave !== this.lastHudWave) {
+        this.lastHudWave = shownWave;
+        els.wave.textContent = String(shownWave);
+      }
     }
     els.waveBadge.classList.toggle('is-pulse', this.wavePulseTimerMs > 0);
 
-    // Classic mode is a pure wave survival mode: no sector or location labels.
-    if (wave !== this.lastAnnounceWave) {
-      this.lastAnnounceWave = wave;
-      if (this.mode === 'training') {
-        els.announce.textContent = 'TRAINING ARENA';
-      } else {
-        els.announce.textContent = this.waveMgr.isBossWave(wave)
-          ? `WAVE ${wave}  •  BOSS INCOMING`
-          : `WAVE ${wave}`;
+    // Time Attack shows a big countdown where the wave badge sits.
+    if (els.countdownEl) {
+      if (this.mode === 'timeAttack') {
+        const txt = this.countdownText;
+        if (els.countdownEl.textContent !== txt) els.countdownEl.textContent = txt;
+        els.countdownEl.classList.toggle('is-critical', this.countdownCritical);
       }
+    }
+
+    if (els.scoreEl) {
+      const showScore = this.mode !== 'classic' && this.mode !== 'training';
+      els.scoreEl.hidden = !showScore;
+      if (showScore) {
+        const sc = String(this.getScore());
+        if (els.scoreEl.textContent !== sc) els.scoreEl.textContent = sc;
+      }
+    }
+
+    // Classic mode is a pure wave survival mode: no sector or location labels.
+    const announceKey =
+      this.mode === 'adventure' ? this.adventureWave * 10 + this.sector : wave;
+    if (announceKey !== this.lastAnnounceWave) {
+      this.lastAnnounceWave = announceKey;
+      els.announce.textContent = this.waveAnnounceText();
       els.announce.hidden = false;
       els.announce.classList.remove('is-visible');
       void els.announce.offsetWidth;
@@ -2728,8 +3171,9 @@ export class GameScene extends Phaser.Scene {
 
     this.renderEventChips();
 
+    // Turrets count as hostiles: the wave cannot end until they are gone.
     const remaining = this.waveMgr.getRemainingCount(
-      this.enemies.getActiveItems().length,
+      this.enemies.getActiveItems().length + this.turrets.getActiveItems().length,
       Boolean(this.boss && this.boss.active)
     );
     if (remaining !== this.lastHudRemaining) {
@@ -2773,11 +3217,31 @@ export class GameScene extends Phaser.Scene {
 
     // 3. Boss bar
     if (this.boss && this.boss.active) {
-      const bossKey = `${this.boss.config.name} — ${this.boss.config.title}`;
+      const bossKey = this.boss.displayName;
       if (bossKey !== this.lastHudBossKey) {
         this.lastHudBossKey = bossKey;
-        els.bossTitle.textContent = bossKey;
+        const phaseTag = this.mode === 'adventure'
+          ? this.boss.phase2
+            ? ' • PHASE 2/2'
+            : ' • PHASE 1/2'
+          : '';
+        els.bossTitle.textContent = `${bossKey} — ${this.boss.displayTitle}${phaseTag}`;
         els.bossBox.hidden = false;
+      }
+      if (els.bossExtra) {
+        const parts: string[] = [];
+        if (this.mode === 'bossRush') {
+          const left = 1 + this.bossQueue.length;
+          parts.push(`BOSS ${this.bossWaveTotal - this.bossQueue.length}/${this.bossWaveTotal}`);
+          if (left > 1) parts.push(`+${left - 1} QUEUED`);
+        }
+        if (this.boss.maxShield > 0) {
+          parts.push(`SHD ${Math.ceil(this.boss.shield)}/${this.boss.maxShield}`);
+        }
+        if (this.boss.phase2) parts.push('PHASE 2');
+        const extra = parts.join(' • ');
+        if (els.bossExtra.textContent !== extra) els.bossExtra.textContent = extra;
+        els.bossExtra.hidden = extra.length === 0;
       }
       const bossPct = Math.round(Math.max(0, (this.boss.hp / this.boss.maxHp) * 100) * 10) / 10;
       if (bossPct !== this.lastHudBossPct) {
@@ -2830,8 +3294,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 6. Modal
-    const desiredModalMode: 'none' | 'paused' | 'gameover' = this.isGameOver
-      ? 'gameover'
+    const desiredModalMode = this.isGameOver
+      ? this.showModalKind === 'timeUp' || this.showModalKind === 'sectorClear'
+        ? this.showModalKind
+        : 'gameover'
       : this.isPaused
       ? 'paused'
       : 'none';
@@ -2840,6 +3306,28 @@ export class GameScene extends Phaser.Scene {
       this.renderedModalMode = desiredModalMode;
       this.renderModal(desiredModalMode);
     }
+  }
+
+  private waveAnnounceText(): string {
+    if (this.mode === 'training') return 'TRAINING ARENA';
+    if (this.mode === 'adventure') {
+      const def = getSectorDef(this.sector);
+      return isSectorBossWave(this.adventureWave)
+        ? `SECTOR ${this.sector} • BOSS FIGHT`
+        : `SECTOR ${this.sector}: ${def.name} • WAVE ${this.adventureWave}/${ADVENTURE_WAVES_PER_SECTOR}`;
+    }
+    if (this.mode === 'bossRush') {
+      return `BOSS WAVE ${this.waveMgr.currentWave} • ${this.bossWaveTotal} BOSS${this.bossWaveTotal > 1 ? 'ES' : ''}`;
+    }
+    if (this.mode === 'hardcore') {
+      return this.waveMgr.isBossWave(this.waveMgr.currentWave)
+        ? `HARDCORE WAVE ${this.waveMgr.currentWave} • BOSS`
+        : `HARDCORE WAVE ${this.waveMgr.currentWave}`;
+    }
+    if (this.mode === 'timeAttack') return `WAVE ${this.waveMgr.currentWave}`;
+    return this.waveMgr.isBossWave(this.waveMgr.currentWave)
+      ? `WAVE ${this.waveMgr.currentWave}  •  BOSS INCOMING`
+      : `WAVE ${this.waveMgr.currentWave}`;
   }
 
   private renderEventChips(): void {
@@ -2854,7 +3342,19 @@ export class GameScene extends Phaser.Scene {
     };
 
     const modeEl = this.hudRoot.querySelector<HTMLElement>('#hud-mode');
-    setChip(modeEl, this.mode === 'training' ? 'TRAINING' : '');
+    let modeChip = '';
+    if (this.mode === 'training') modeChip = 'TRAINING';
+    else if (this.mode === 'timeAttack') modeChip = 'TIME ATTACK';
+    else if (this.mode === 'bossRush') {
+      const left = (this.boss && this.boss.active ? 1 : 0) + this.bossQueue.length;
+      modeChip = `BOSSES LEFT: ${left}/${this.bossWaveTotal}`;
+    } else if (this.mode === 'adventure') {
+      modeChip = `SECTOR ${this.sector}/${5} • ${getSectorDef(this.sector).name}`;
+    } else if (this.mode === 'hardcore') {
+      modeChip = 'HARDCORE • NO REVIVES';
+    }
+    setChip(modeEl, modeChip);
+    if (modeEl) modeEl.classList.toggle('is-hardcore-chip', this.mode === 'hardcore');
 
     const challengeEl = this.hudRoot.querySelector<HTMLElement>('#hud-challenge');
     let challengeText = '';
@@ -2912,7 +3412,7 @@ export class GameScene extends Phaser.Scene {
     `;
   }
 
-  private renderModal(mode: 'none' | 'paused' | 'gameover'): void {
+  private renderModal(mode: 'none' | 'paused' | 'gameover' | 'timeUp' | 'sectorClear'): void {
     if (!this.hudEls) return;
     const host = this.hudEls.modalHost;
 
@@ -2926,7 +3426,7 @@ export class GameScene extends Phaser.Scene {
       host.innerHTML = `<div class="overlay-modal">
         <div class="modal-card">
           <h2>PAUSED</h2>
-          <p class="muted-text">Wave ${this.waveMgr.currentWave} • Coins +${this.runCoinsEarned}</p>
+          <p class="muted-text">${this.modeLabel()} • Coins +${this.runCoinsEarned}</p>
           <div class="modal-audio-row">
             <button type="button" id="modal-music-btn" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">${set.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff} Music</button>
             <button type="button" id="modal-sfx-btn" class="toggle-btn ${set.sfxEnabled ? 'on' : ''}">${set.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} Sound</button>
@@ -3001,53 +3501,186 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    if (mode === 'timeUp' || mode === 'sectorClear') {
+      host.innerHTML = this.renderModeResult(mode);
+      this.bindModeResultButtons(host);
+      return;
+    }
+
+    host.innerHTML = this.renderGameOverModal();
+    this.bindModeResultButtons(host);
+  }
+
+  private modeLabel(): string {
+    switch (this.mode) {
+      case 'timeAttack':
+        return `TIME ATTACK • ${this.getScore()}`;
+      case 'bossRush':
+        return `BOSS RUSH • WAVE ${this.waveMgr.currentWave}`;
+      case 'adventure': {
+        const def = getSectorDef(this.sector);
+        return `SECTOR ${this.sector}: ${def.name} • WAVE ${this.adventureWave}/${ADVENTURE_WAVES_PER_SECTOR + 1}`;
+      }
+      case 'hardcore':
+        return `HARDCORE • WAVE ${this.waveMgr.currentWave} • NO REVIVES`;
+      case 'training':
+        return 'TRAINING ARENA';
+      default:
+        return `Wave ${this.waveMgr.currentWave}`;
+    }
+  }
+
+  private getScore(): number {
+    const survival = Math.floor(this.runDurationMs / 1000) * (this.mode === 'timeAttack' ? 5 : 2);
+    return this.runScore + survival;
+  }
+
+  private renderGameOverModal(): string {
     const state = saveManager.getState();
-    const reviveCost = calculateReviveCost(this.waveMgr.currentWave);
-    const canAffordRevive = !this.reviveUsed && state.coins >= reviveCost;
     const summary: RunSummary = {
-      waveReached: this.waveMgr.currentWave,
+      waveReached: this.mode === 'adventure' ? this.adventureWave : this.waveMgr.currentWave,
       enemiesDefeated: this.runEnemiesDefeated,
       bossesDefeated: this.runBossesDefeated,
       coinsEarned: this.runCoinsEarned,
       reviveUsed: this.reviveUsed,
       durationSec: Math.floor(this.runDurationMs / 1000)
     };
+    const reviveCost = calculateReviveCost(this.waveMgr.currentWave);
+    const canRevive = this.canRevive();
+    const canAffordRevive = canRevive && state.coins >= reviveCost;
+    const waveLabel = this.mode === 'adventure' ? 'Sector Wave' : 'Wave Reached';
+    const record = state.modeRecords[this.mode];
 
-    host.innerHTML = `<div class="overlay-modal">
-      <div class="modal-card">
-        <h2>HULL BREACHED</h2>
+    let title = 'HULL BREACHED';
+    if (this.mode === 'hardcore') title = 'PERMADEATH';
+    if (this.mode === 'timeAttack') title = 'RUN OVER';
+
+    const extra = this.mode === 'hardcore'
+      ? `<p class="mode-note mode-note-hardcore">Hardcore allows no revives. This run is gone for good.</p>`
+      : this.mode === 'adventure'
+      ? `<p class="mode-note">Sector ${this.sector}: ${getSectorDef(this.sector).name}. Died on wave ${this.adventureWave}. ${
+          this.adventureWave > ADVENTURE_WAVES_PER_SECTOR ? 'You can retry the boss.' : 'The sector restarts from wave 1.'
+        } You can change your loadout in the hub first.</p>`
+      : '';
+
+    return `<div class="overlay-modal">
+      <div class="modal-card ${this.mode === 'hardcore' ? 'is-hardcore' : ''}">
+        <h2>${title}</h2>
+        ${extra}
         <div class="summary-grid">
-          <div>Wave Reached: <strong>${summary.waveReached}</strong></div>
+          <div>${waveLabel}: <strong>${summary.waveReached}</strong></div>
           <div>Hostiles Down: <strong>${summary.enemiesDefeated}</strong></div>
           <div>Bosses Defeated: <strong>${summary.bossesDefeated}</strong></div>
+          ${this.mode !== 'classic' ? `<div>Score: <strong>${this.getScore().toLocaleString()}</strong></div>` : ''}
           <div>Coins Earned: <strong>+${summary.coinsEarned}</strong></div>
           <div>Bank Balance: <strong>${state.coins}</strong></div>
+          ${record && record.bestScore > 0 ? `<div>Best Score: <strong>${record.bestScore.toLocaleString()}</strong></div>` : ''}
         </div>
         <div class="modal-actions">
           ${
-            !this.reviveUsed
-              ? `<button type="button" id="hud-revive-btn" class="btn-primary" ${canAffordRevive ? '' : 'disabled'}>
-                  REVIVE (${reviveCost} COINS)
-                 </button>`
-              : `<span class="muted-note">Revival already used this run</span>`
+            canRevive
+              ? !this.reviveUsed
+                ? `<button type="button" id="hud-revive-btn" class="btn-primary" ${canAffordRevive ? '' : 'disabled'}>
+                    REVIVE (${reviveCost} COINS)
+                   </button>`
+                : `<span class="muted-note">Revival already used this run</span>`
+              : this.mode === 'hardcore'
+              ? `<span class="muted-note">No revives in Hardcore</span>`
+              : ''
           }
-          <button type="button" id="hud-finish-btn" class="btn-secondary">RETURN TO HUB</button>
+          ${this.renderModeActions()}
         </div>
       </div>
     </div>`;
+  }
 
+  private canRevive(): boolean {
+    return this.mode === 'classic' && !this.reviveUsed;
+  }
+
+  private renderModeActions(): string {
+    const restartLabel = this.mode === 'adventure' ? 'RETRY SECTOR' : 'RESTART RUN';
+    return `<button type="button" id="hud-restart-btn" class="btn-primary">${restartLabel}</button>
+      <button type="button" id="hud-finish-btn" class="btn-secondary">RETURN TO HUB</button>${this.renderLoadoutHint()}`;
+  }
+
+  private renderLoadoutHint(): string {
+    return this.mode === 'adventure' || this.mode === 'hardcore'
+      ? `<p class="mode-note">Tip: return to the hub to change your ship, weapons and powers before retrying.</p>`
+      : '';
+  }
+
+  private renderModeResult(mode: 'timeUp' | 'sectorClear'): string {
+    const state = saveManager.getState();
+    const record = state.modeRecords[this.mode];
+    const score = this.getScore();
+    const kills = this.runEnemiesDefeated;
+    const accuracyNote = kills > 0 ? `${Math.round(score / Math.max(1, kills))} pts / kill` : '—';
+
+    if (mode === 'timeUp') {
+      const isRecord = record && score >= record.bestScore && score > 0;
+      return `<div class="overlay-modal">
+        <div class="modal-card is-timeup">
+          <h2>TIME EXPIRED</h2>
+          <p class="mode-note">The clock hit zero. Final score locked.</p>
+          <div class="score-hero">${score.toLocaleString()}</div>
+          <div class="summary-grid">
+            <div>Hostiles Destroyed: <strong>${kills}</strong></div>
+            <div>Bosses Defeated: <strong>${this.runBossesDefeated}</strong></div>
+            <div>Waves Cleared: <strong>${Math.max(0, this.waveMgr.currentWave - 1)}</strong></div>
+            <div>Efficiency: <strong>${accuracyNote}</strong></div>
+            <div>Coins Earned: <strong>+${this.runCoinsEarned}</strong></div>
+            <div>Personal Best: <strong>${Math.max(record?.bestScore ?? 0, score).toLocaleString()}</strong></div>
+          </div>
+          ${isRecord ? '<p class="mode-note mode-note-gold">NEW PERSONAL BEST</p>' : ''}
+          <div class="modal-actions">${this.renderModeActions()}</div>
+        </div>
+      </div>`;
+    }
+
+    const finalSector = this.sector >= 5;
+    return `<div class="overlay-modal">
+      <div class="modal-card is-sectorclear">
+        <h2>SECTOR ${this.sector} CLEAR</h2>
+        <p class="mode-note">${finalSector ? 'THE ANCIENT ONE has fallen.' : `${getSectorDef(this.sector).clearText}`}</p>
+        <div class="summary-grid">
+          <div>Score: <strong>${score.toLocaleString()}</strong></div>
+          <div>Hostiles Down: <strong>${kills}</strong></div>
+          <div>Bosses Defeated: <strong>${this.runBossesDefeated}</strong></div>
+          <div>Coins Earned: <strong>+${this.runCoinsEarned}</strong></div>
+        </div>
+        <p class="mode-note">Progress saved. ${finalSector ? '' : `Next: SECTOR ${this.sector + 1}.`}</p>
+        <div class="modal-actions">
+          ${
+            finalSector
+              ? '<button type="button" id="hud-finish-btn" class="btn-primary">RETURN TO HUB</button>'
+              : '<button type="button" id="hud-next-sector-btn" class="btn-primary">START NEXT SECTOR</button>'
+          }
+          ${finalSector ? '' : '<button type="button" id="hud-finish-btn" class="btn-secondary">RETURN TO HUB</button>'}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  private bindModeResultButtons(host: HTMLElement): void {
     const modal = host.querySelector<HTMLElement>('.overlay-modal');
     if (modal) this.stopUiPropagation(modal);
 
-    host.querySelector<HTMLButtonElement>('#hud-revive-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.attemptRevive();
+    const on = (id: string, fn: () => void) => {
+      host.querySelector<HTMLButtonElement>(`#${id}`)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fn();
+      });
+    };
+
+    on('hud-revive-btn', () => this.attemptRevive());
+    on('hud-restart-btn', () => this.restartRun());
+    on('hud-finish-btn', () => this.exitToHub());
+            on('hud-retry-boss-btn', () => {
+      saveManager.flush();
+      this.scene.restart({ mode: 'adventure', adventure: { sector: Math.min(5, this.sector + 1), wave: 1 } });
     });
 
-    host.querySelector<HTMLButtonElement>('#hud-finish-btn')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.exitToHub();
-    });
   }
 
   private cleanupScene(): void {
@@ -3099,4 +3732,431 @@ export class GameScene extends Phaser.Scene {
     const layer = document.getElementById('ui-layer');
     if (layer) layer.innerHTML = '';
   }
+
+  // ---------------------------------------------------------------------------
+  // ADVENTURE CAMPAIGN
+  // ---------------------------------------------------------------------------
+
+  private initAdventureRun(): void {
+    const state = saveManager.getState();
+    const saved = state.adventure;
+    const requested = this.incomingAdventure;
+    if (requested) {
+      this.sector = Phaser.Math.Clamp(requested.sector, 1, 5);
+      this.adventureWave = Phaser.Math.Clamp(requested.wave, 1, ADVENTURE_WAVES_PER_SECTOR + 1);
+    } else {
+      this.sector = Phaser.Math.Clamp(saved.sector, 1, 5);
+      this.adventureWave = Phaser.Math.Clamp(saved.wave, 1, ADVENTURE_WAVES_PER_SECTOR + 1);
+    }
+    this.incomingAdventure = null;
+    this.adventureCleared = false;
+  }
+
+  private saveAdventureCheckpoint(wave: number): void {
+    const state = saveManager.getState();
+    state.adventure.sector = this.sector;
+    state.adventure.wave = Phaser.Math.Clamp(wave, 1, ADVENTURE_WAVES_PER_SECTOR + 1);
+    saveManager.persist(state);
+  }
+
+  private initHazards(): void {
+    this.hazards?.clear();
+    this.hazards = new Hazards(this, {
+      width: this.scale.width,
+      height: this.scale.height,
+      damagePlayer: (amount) => this.damagePlayer(amount)
+    });
+    const effects = this.getSectorEffects();
+    this.hazards.setEffects(effects);
+  }
+
+  private getSectorEffects(): ('comet' | 'blackHole')[] {
+    if (this.mode !== 'adventure') return [];
+    const def = getSectorDef(this.sector);
+    const effects: ('comet' | 'blackHole')[] = [];
+    if (def.effect === 'comet') effects.push('comet');
+    if (def.effect === 'blackHole' || def.index >= 5) effects.push('blackHole');
+    return effects;
+  }
+
+  private beginAdventureWave(wave: number): void {
+    const def = getSectorDef(this.sector);
+    this.endChallenge(false);
+    this.adventureWave = wave;
+    this.waveMgr.startWave(wave, modeWaveRules('adventure', wave, this.sector));
+    this.waveMgr.rules.enemyPool = def.enemyPool
+      .map((id) => ENEMIES[id])
+      .filter((cfg): cfg is EnemyConfig => Boolean(cfg));
+    this.bg.setTheme(def.theme);
+    this.wavePulseTimerMs = 1400;
+    this.lastAnnounceWave = -1;
+    this.trackDailyWave(wave);
+
+    const state = saveManager.getState();
+    if (isSectorBossWave(wave)) {
+      this.spawnAdventureBoss();
+      this.saveAdventureCheckpoint(ADVENTURE_WAVES_PER_SECTOR + 1);
+      if (state.settings.shakeLevel !== 'off') this.cameras.main.shake(260, 0.004);
+    } else {
+      soundEngine.setMusicMode('combat');
+      // Checkpoints are saved on every wave start so a death restarts the sector.
+      this.saveAdventureCheckpoint(wave <= 1 ? 1 : wave);
+      if (wave === 1) {
+        this.showChallengeBanner(
+          `SECTOR ${def.index}: ${def.name}`,
+          `${def.mission} ${def.story[0] ?? ''}`,
+          4200,
+          def.accent
+        );
+      } else if (wave === 6) {
+        this.showChallengeBanner(def.story[1] ?? 'Hostiles closing.', 'Halfway to the sector boss.', 2600, def.accent);
+      } else if (wave === 10) {
+        this.showChallengeBanner(def.story[2] ?? 'The boss is close.', 'One wave left before the sector boss.', 2600, def.accent);
+      }
+    }
+    if (wave > state.stats.highestWave) {
+      state.stats.highestWave = wave;
+      evaluateAchievements(state);
+      saveManager.persist(state);
+    }
+  }
+
+  private spawnAdventureBoss(): void {
+    if (this.boss) {
+      this.boss.destroy();
+      this.boss = null;
+    }
+    const def = getSectorDef(this.sector);
+    const cfg = getBossForWave(10); // placeholder, replaced below
+    const base = BOSSES.find((b) => b.id === def.bossId) ?? cfg;
+    const isAncient = def.bossId === 'ancientOne';
+    const boss = new Boss(this, this.scale.width * 0.5, base, saveManager.getState().settings.reducedFlashing, {
+      hpMult: isAncient ? 1 : 1.15,
+      shield: Math.round(base.baseHp * (isAncient ? 0.45 : 0.3)),
+      attackRateMult: isAncient ? 0.82 : 1,
+      bulletSpeedMult: def.index >= 3 ? 1.12 : 1,
+      slowAura: isAncient,
+      extraPatterns: def.index >= 3 ? ['cross', 'burst'] : ['fan']
+    });
+    boss.onPhaseChange = () => {
+      this.showChallengeBanner(
+        `${boss.displayName} • PHASE 2`,
+        'Its armor is cracked. It attacks faster now.',
+        3000,
+        def.accent
+      );
+      soundEngine.playBossWarning();
+    };
+    boss.onSpawnEscort = (x, y) => this.spawnSectorEscort(x, y, def.index);
+    boss.onTeleport = (x, y) => {
+      this.spawnBurst(x, y, 0x60a5fa, 14);
+    };
+    boss.onSlowPulse = () => {
+      this.aimSlowMs = 1600;
+      this.showChallengeBanner(
+        'TIME DILATION',
+        'The Ancient One bends time around you. Movement slowed.',
+        1600,
+        '#a78bfa'
+      );
+    };
+    this.boss = boss;
+    this.bossWaveTotal = 1;
+    this.bossSpecialTimerMs = 6200;
+    this.bossGuardsAlive = 0;
+    this.bossSpecials.clear();
+    this.discoverBoss(base.id);
+    soundEngine.setMusicMode('boss');
+    soundEngine.playBossWarning();
+    this.showChallengeBanner(
+      `SECTOR ${this.sector} BOSS • ${base.name}`,
+      `${def.bossAbility}: ${def.bossIntel}`,
+      4200,
+      def.accent
+    );
+  }
+
+  private spawnSectorEscort(x: number, y: number, sector: number): void {
+    if (this.enemies.getActiveItems().length >= 18) return;
+    const pool: EnemyTypeId[] = sector >= 5 ? ['tank', 'sentinel'] : sector >= 4 ? ['swarm', 'fighter', 'scout'] : ['elite'];
+    for (const id of pool) {
+      const cfg = ENEMIES[id];
+      const margin = cfg.radius + 16;
+      const enemy = this.enemies.acquire(
+        Phaser.Math.Clamp(x, margin, Math.max(margin + 10, this.scale.width - margin)),
+        Phaser.Math.Clamp(y, 60, this.scale.height * 0.42),
+        cfg,
+        this.waveMgr.getHpScale(),
+        this.waveMgr.getSpeedScale(),
+        this.waveMgr.getFireIntervalScale(),
+        this.waveMgr.getProjectileSpeedScale(),
+        true,
+        true
+      );
+      if (enemy && ANCIENT_HULLS[id]) enemy.displayName = ANCIENT_HULLS[id]!.name;
+      this.discoverEnemy(id);
+    }
+  }
+
+  private onAdventureWaveCleared(): void {
+    const def = getSectorDef(this.sector);
+    const state = saveManager.getState();
+    const bonus = 60 + this.sector * 25 + this.adventureWave * 12;
+    this.grantCoins(bonus);
+    this.runScore += 500 + this.sector * 100;
+    this.addShipMasteryXp(35);
+
+    if (isSectorBossWave(this.adventureWave)) {
+      state.adventure.sector = Math.min(5, this.sector + 1);
+      state.adventure.wave = 1;
+      state.adventure.completed = this.sector >= 5;
+      if (this.sector >= 5) state.stats.totalBossesDefeated += 1;
+      evaluateAchievements(state);
+      saveManager.persist(state);
+      this.adventureCleared = true;
+      soundEngine.playFanfare(this.sector >= 5);
+      if (this.sector >= 5) {
+        this.startEndingSequence();
+      } else {
+        this.showModalKind = 'sectorClear';
+        this.isGameOver = true;
+        this.renderHud();
+      }
+      return;
+    }
+
+    this.saveAdventureCheckpoint(this.adventureWave + 1);
+    this.waveTransitionTimerMs = 2000;
+    soundEngine.playWaveClear();
+    this.showChallengeBanner(
+      `SECTOR ${this.sector}: WAVE ${this.adventureWave} CLEAR`,
+      `Sector progress saved. ${ADVENTURE_WAVES_PER_SECTOR - this.adventureWave} waves to the boss.`,
+      2400,
+      def.accent
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // BOSS RUSH
+  // ---------------------------------------------------------------------------
+
+  private beginBossRushWave(wave: number): void {
+    this.endChallenge(false);
+    this.waveMgr.startWave(wave, modeWaveRules('bossRush', wave, 1));
+    this.timeAttackRemainingMs = this.timeAttackRemainingMs; // untouched
+    this.wavePulseTimerMs = 1400;
+    this.lastAnnounceWave = -1;
+    const count = bossRushCount(wave);
+    this.bossWaveTotal = count;
+    this.bossQueue = [];
+    for (let i = 1; i < count; i++) {
+      const next = bossRushBoss(wave, i);
+      this.bossQueue.push({ ...next, delayMs: 1700 });
+    }
+    this.bossSpawnDelayMs = 0;
+    this.spawnRushBoss(0);
+    soundEngine.setMusicMode('boss');
+    soundEngine.playBossWarning();
+    const state = saveManager.getState();
+    if (state.settings.shakeLevel !== 'off') this.cameras.main.shake(260, 0.004);
+  }
+
+  private spawnRushBoss(index: number): void {
+    const info = bossRushBoss(this.waveMgr.currentWave, index);
+    const boss = new Boss(this, this.scale.width * 0.5, info.cfg, saveManager.getState().settings.reducedFlashing, {
+      hpMult: info.hpMult,
+      shield: Math.round(info.cfg.baseHp * info.shieldMult),
+      attackRateMult: this.waveMgr.currentWave > 10 ? 0.85 : 1,
+      bulletSpeedMult: this.waveMgr.currentWave > 10 ? 1.1 : 1
+    });
+    boss.onPhaseChange = () => {
+      this.showChallengeBanner(`${boss.displayName} • ENRAGED`, 'Its attack rate doubles.', 2600, '#fb7185');
+      soundEngine.playBossWarning();
+    };
+    boss.onSpawnEscort = (x, y) => this.spawnBossEscort(x, y);
+    this.boss = boss;
+    this.discoverBoss(info.cfg.id);
+  }
+
+  // ---------------------------------------------------------------------------
+  // TIME ATTACK
+  // ---------------------------------------------------------------------------
+
+  private updateTimeAttack(dtMs: number): void {
+    const before = this.timeAttackRemainingMs;
+    this.timeAttackRemainingMs = Math.max(0, this.timeAttackRemainingMs - dtMs);
+    const sec = Math.ceil(this.timeAttackRemainingMs / 1000);
+    if (sec !== this.lastTimerSecond) {
+      this.lastTimerSecond = sec;
+      if (sec <= 15 && sec > 0 && Math.round(before / 1000) !== sec) soundEngine.playTimerTick();
+    }
+    if (this.timeAttackRemainingMs <= 0) {
+      this.endTimeAttack();
+    }
+  }
+
+  private endTimeAttack(): void {
+    if (this.isGameOver) return;
+    this.isGameOver = true;
+    this.showModalKind = 'timeUp';
+    this.saveModeResult();
+    this.saveProgressNow();
+    this.pointerActive = false;
+    soundEngine.setMusicMode('hub');
+    this.renderHud();
+  }
+
+  /** Boss waves differ per mode: 10 in Classic, 5 in Hardcore, 11 in Adventure. */
+  private isModeBossWave(wave: number): boolean {
+    if (this.mode === 'bossRush') return true;
+    if (this.mode === 'adventure') return isSectorBossWave(wave);
+    return this.waveMgr.isBossWave(wave);
+  }
+
+  private get countdownText(): string {
+    const total = Math.max(0, Math.ceil(this.timeAttackRemainingMs / 1000));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  /** Shared slow effect for THE ANCIENT ONE and the timeSlow pickup. */
+  private applyEnemyTimeScale(scale: number): void {
+    if (this.mode !== 'adventure' && scale === 1) return;
+    this.enemies.forEachActive((e) => {
+      e.slowFactor = scale;
+    });
+  }
+
+  private get countdownCritical(): boolean {
+    return this.mode === 'timeAttack' && this.timeAttackRemainingMs <= 15000;
+  }
+
+
+  private restartRun(): void {
+    saveManager.flush();
+    if (this.mode === 'adventure') {
+      saveManager.getState().adventure.wave = 1;
+      this.scene.restart({ mode: 'adventure' });
+    } else {
+      this.scene.restart({ mode: this.mode });
+    }
+  }
+
+
+  private saveModeResult(): void {
+    const state = saveManager.getState();
+    const rec = state.modeRecords[this.mode];
+    if (!rec) return;
+    rec.runs += 1;
+    rec.lastPlayedAt = Date.now();
+    if (this.runScore > rec.bestScore) rec.bestScore = this.runScore;
+    const value = this.mode === 'bossRush' || this.mode === 'hardcore' ? this.waveMgr.currentWave : this.runScore;
+    if (value > rec.bestValue) rec.bestValue = value;
+    saveManager.persist(state);
+  }
+
+  private addScore(amount: number): void {
+    this.runScore += Math.max(0, Math.round(amount));
+  }
+
+  /** Boss Rush: queue the next boss, heal 50 HP after a cleared wave, and save the record. */
+  private onBossRushWaveCleared(wave: number): void {
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + BOSS_RUSH_WAVE_HEAL);
+    this.player.shield = Math.min(
+      this.player.maxShield,
+      this.player.shield + Math.round(BOSS_RUSH_WAVE_HEAL * 0.6)
+    );
+    this.grantCoins(120 + wave * 60);
+    this.addScore(1500 + wave * 400);
+    this.saveProgressNow();
+    this.waveTransitionTimerMs = 2200;
+    soundEngine.playWaveClear();
+    this.showChallengeBanner(
+      `BOSS WAVE ${wave} CLEAR`,
+      `Hull repaired +${BOSS_RUSH_WAVE_HEAL} HP. ${bossRushCount(wave + 1)} boss(es) next.`,
+      2400,
+      '#f43f5e'
+    );
+  }
+
+  /** Per-frame mode logic: boss queues, sector boss summons, sector events. */
+  private updateModeWaves(dtMs: number): void {
+    if (this.bossQueue.length > 0) {
+      const next = this.bossQueue[0];
+      next.delayMs -= dtMs;
+      if (next.delayMs <= 0) {
+        this.bossQueue.shift();
+        this.spawnRushBoss(this.bossWaveTotal - this.bossQueue.length - 1);
+      }
+    }
+
+    if (this.mode !== 'adventure') return;
+    const haz = this.hazards;
+    if (!haz) return;
+
+    // THE STAR NEBULA calls comets; THE ANCIENT ONE calls black holes too.
+    this.sectorSummonTimerMs -= dtMs;
+    if (this.boss && this.boss.active && this.sectorSummonTimerMs <= 0) {
+      const def = getSectorDef(this.sector);
+      const isBoss = def.bossId === this.boss.config.id || this.adventureWave > ADVENTURE_WAVES_PER_SECTOR;
+      if (isBoss && (def.effect === 'comet' || def.index >= 5)) {
+        this.sectorSummonTimerMs = this.sector === 2 ? 3400 : 4200;
+        haz.spawnCometToward(this.player.sprite.x, this.player.sprite.y);
+        if (this.sector >= 2) haz.spawnCometToward(this.player.sprite.x + 70, this.player.sprite.y);
+        this.showChallengeBanner(
+          def.bossId === 'starNebula' ? 'COMET BARRAGE' : 'ANCIENT HAZARDS',
+          'Environmental hazards launched into the lane.',
+          1600,
+          def.accent
+        );
+      } else {
+        this.sectorSummonTimerMs = 3000;
+      }
+    }
+  }
+  /** Time Attack countdown and the 15 second warning state. */
+  private updateModeTimers(dtMs: number): void {
+    if (this.mode !== 'timeAttack') return;
+    this.updateTimeAttack(dtMs);
+  }
+
+  // ---------------------------------------------------------------------------
+  // CAMPAIGN ENDING (cinematic, DOM driven, skippable)
+  // ---------------------------------------------------------------------------
+
+  private startEndingSequence(): void {
+    this.isGameOver = true;
+    this.adventureCleared = true;
+    this.showModalKind = 'none';
+    this.renderedModalMode = 'none';
+    this.isPaused = false;
+    this.pointerActive = false;
+    this.enemies.releaseAll();
+    this.enemyBullets.releaseAll();
+    this.playerBullets.releaseAll();
+    this.turrets.releaseAll();
+    if (this.boss) {
+      this.boss.destroy();
+      this.boss = null;
+    }
+    soundEngine.setMusicMode('none');
+    soundEngine.playFanfare(true);
+    const state = saveManager.getState();
+    const record = state.modeRecords.adventure;
+    if (record) {
+      record.runs += 1;
+      record.lastPlayedAt = Date.now();
+      if (this.getScore() > record.bestScore) record.bestScore = this.getScore();
+      if (5 > record.bestValue) record.bestValue = 5;
+    }
+    state.adventure.completed = true;
+    state.adventure.sector = 5;
+    state.adventure.wave = 1;
+    evaluateAchievements(state);
+    saveManager.persist(state);
+    EndingSequence.play(this.hudRoot, () => this.exitToHub());
+  }
+
+
 }

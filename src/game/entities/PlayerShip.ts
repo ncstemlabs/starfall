@@ -21,6 +21,8 @@ export class PlayerShip {
 
   public invulnTimerMs = 0;
   public fireCooldownMs = 0;
+  /** Movement multiplier used by time-dilation effects (1 = normal). */
+  public slowFactor = 1;
   private regenAccumulatorMs = 0;
   private shieldRegenPerSec = 0;
   private timeSinceDamageMs = 0;

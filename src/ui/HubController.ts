@@ -11,11 +11,16 @@ import { SHIPS } from '../data/ships';
 import { UPGRADES, getUpgradeCost } from '../data/upgrades';
 import { getMasteryLevel, getMasteryProgress, getMasteryTitle, MASTERY_REWARDS } from '../progression/mastery';
 import { saveManager } from '../storage/saveManager';
+import { MODES, getModeDef } from '../data/modes';
+import { ADVENTURE_SECTORS, getSectorDef } from '../data/adventure';
+import { CODEX_ENTRIES } from '../data/codex';
+import { CodexPanel } from './CodexPanel';
 import {
   AbilityId,
   ControlAction,
   DEFAULT_KEY_BINDINGS,
   EnemyTypeId,
+  GameMode,
   ProjectileId,
   ShakeLevel,
   TrainingConfig
@@ -25,6 +30,8 @@ import { formatKeyLabel } from './keyLabels';
 
 type HubTab =
   | 'hangar'
+  | 'modes'
+  | 'prep'
   | 'garage'
   | 'bullets'
   | 'upgrades'
@@ -37,6 +44,8 @@ type HubTab =
   | 'settings';
 
 const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar'>, string> = {
+  modes: 'SELECT MODE',
+  prep: 'MISSION BRIEFING',
   garage: 'SHIP HANGAR',
   bullets: 'BULLET SHOP',
   upgrades: 'UPGRADES',
@@ -59,26 +68,50 @@ export class HubController {
   private rebindHandler: ((e: KeyboardEvent) => void) | null = null;
   private readonly onPlay: () => void;
   private readonly onStartTraining: (cfg: TrainingConfig) => void;
+  private readonly onStartMode: (
+    mode: GameMode,
+    adventure: { sector: number; wave: number } | null
+  ) => void;
   private readonly getTextureDataUrl: ((key: string) => string | null) | null;
   private readonly getShipPreviewDataUrl:
     | ((shipId: string, cosmeticId: string) => string | null)
     | null;
   private trainingDraft: TrainingConfig;
   private dailyTimer: number | null = null;
+  private activeModeId: GameMode = 'classic';
+  private prepSector = 1;
+  private trainingFromModes = false;
+  private readonly codexPanel: CodexPanel;
 
   constructor(
     onPlay: () => void,
     onStartTraining: (cfg: TrainingConfig) => void,
     getTextureDataUrl?: (key: string) => string | null,
-    getShipPreviewDataUrl?: (shipId: string, cosmeticId: string) => string | null
+    getShipPreviewDataUrl?: (shipId: string, cosmeticId: string) => string | null,
+    onStartMode?: (
+      mode: GameMode,
+      adventure: { sector: number; wave: number } | null
+    ) => void
   ) {
     this.onPlay = onPlay;
     this.onStartTraining = onStartTraining;
+    this.onStartMode = onStartMode ?? ((mode) => {
+      if (mode === 'classic') this.onPlay();
+    });
     this.getTextureDataUrl = getTextureDataUrl ?? null;
     this.getShipPreviewDataUrl = getShipPreviewDataUrl ?? null;
     const state = saveManager.getState();
     this.previewShipId = state.selectedShipId;
     this.previewCosmeticId = state.selectedCosmeticId;
+    this.codexPanel = new CodexPanel({
+      getThumb: (key) => this.getTextureDataUrl?.(key) ?? null,
+      isFound: (entry) => {
+        const live = saveManager.getState();
+        if (entry.kind === 'boss') return live.discoveredBosses.includes(entry.id);
+        if (entry.kind === 'turret') return live.discoveredTurrets.includes(entry.id);
+        return live.discoveredEnemies.includes(entry.id);
+      }
+    });
     this.trainingDraft = {
       spawnEnemies: true,
       enemiesMove: true,
@@ -115,6 +148,11 @@ export class HubController {
         el.textContent = `NEXT CHALLENGE IN ${this.formatCountdown(msUntilNextDay())}`;
       }
     }, 1000);
+  }
+
+  /** Which screen is showing, used to hide the hangar ship elsewhere. */
+  public getActiveTab(): string {
+    return this.activeTab;
   }
 
   /** Returns the skin currently shown in the hangar preview (locked skins can be previewed). */
@@ -209,6 +247,11 @@ export class HubController {
 
     this.bindChromeEvents();
     this.bindSectionEvents();
+    this.bindModeEvents();
+    if (this.activeTab === 'codex' && this.root) {
+      const host = this.root.querySelector<HTMLElement>('[data-codex-root]') ?? this.root;
+      this.codexPanel.bind(host);
+    }
 
     if (preserveScroll) {
       const nextScrollPane = this.root.querySelector<HTMLElement>('.scroll-pane');
@@ -233,15 +276,8 @@ export class HubController {
           soundEngine.playClick();
           this.clearRebind();
           if (tab === 'training') {
-            const current = saveManager.getState();
-            const currentShip =
-              SHIPS.find((sh) => sh.id === current.selectedShipId) ?? SHIPS[0];
-            this.trainingDraft.shipId = current.selectedShipId;
-            this.trainingDraft.abilities = current.equippedAbilities.slice(
-              0,
-              currentShip.abilitySlots
-            );
-            this.trainingDraft.projectileId = current.selectedProjectileId;
+            this.openTrainingTab();
+            return;
           }
           this.activeTab = tab;
           this.confirmReset = false;
@@ -255,8 +291,15 @@ export class HubController {
       backBtn.onclick = () => {
         soundEngine.playClick();
         this.clearRebind();
-        this.activeTab = 'hangar';
         this.confirmReset = false;
+        if (this.activeTab === 'prep') {
+          this.activeTab = 'modes';
+        } else if (this.activeTab === 'training' && this.trainingFromModes) {
+          this.trainingFromModes = false;
+          this.activeTab = 'modes';
+        } else {
+          this.activeTab = 'hangar';
+        }
         this.render(false);
       };
     }
@@ -266,7 +309,7 @@ export class HubController {
       launchBtn.onclick = () => {
         soundEngine.unlock();
         soundEngine.playPurchase();
-        this.onPlay();
+        this.openModeSelect();
       };
     }
 
@@ -299,28 +342,30 @@ export class HubController {
   private renderArcadeMainMenu(): string {
     const state = saveManager.getState();
     const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
-    const slotActions = [
-      'ability1',
-      'ability2',
-      'ability3',
-      'ability4',
-      'ability5',
-      'ability6'
-    ] as const;
-    const slotKeys = slotActions.map((action) => formatKeyLabel(state.settings.keyBindings[action]));
-
-    const equippedChips =
-      state.equippedAbilities.length > 0
-        ? state.equippedAbilities
-            .map((id, i) => {
-              const ab = ABILITIES.find((a) => a.id === id);
-              return `<span class="equipped-chip">${ABILITY_ICONS[id]}<span>${ab?.name ?? id}</span><kbd>${slotKeys[i] ?? i + 1}</kbd></span>`;
-            })
-            .join('')
-        : '<span class="muted-text">NO POWERS EQUIPPED</span>';
+    const adv = state.adventure;
+    const advLabel = adv.completed
+      ? 'CAMPAIGN COMPLETE'
+      : `SECTOR ${adv.sector}/5 • ${adv.wave > 10 ? 'BOSS' : `WAVE ${adv.wave}`}`;
+    const powerCount = state.equippedAbilities.length;
+    const codexFound = new Set([
+      ...state.discoveredEnemies,
+      ...state.discoveredBosses,
+      ...state.discoveredTurrets
+    ]).size;
+    const nav = [
+      { tab: 'garage', icon: UI_ICONS.menuShips, label: 'SHIPS', sub: `${state.unlockedShips.length}/${SHIPS.length}`, tone: 'cmd-cyan' },
+      { tab: 'abilities', icon: UI_ICONS.menuPowers, label: 'POWERS', sub: `${powerCount}/${ship.abilitySlots}`, tone: 'cmd-gold' },
+      { tab: 'bullets', icon: UI_ICONS.attack, label: 'AMMO', sub: `${state.unlockedProjectiles.length}/${PROJECTILES.length}`, tone: 'cmd-cyan' },
+      { tab: 'upgrades', icon: UI_ICONS.menuUpgrades, label: 'UPGRADES', sub: 'ARMORY', tone: 'cmd-green' },
+      { tab: 'codex', icon: UI_ICONS.codex, label: 'CODEX', sub: `${codexFound}/${CODEX_ENTRIES.length}`, tone: 'cmd-slate' },
+      { tab: 'cosmetics', icon: UI_ICONS.menuSkins, label: 'SKINS', sub: 'PAINT BAY', tone: 'cmd-magenta' },
+      { tab: 'stats', icon: UI_ICONS.menuStats, label: 'RECORDS', sub: `BEST W${state.stats.highestWave}`, tone: 'cmd-orange' },
+      { tab: 'daily', icon: UI_ICONS.daily, label: 'DAILY', sub: state.daily.claimed ? 'CLAIMED' : 'READY', tone: 'cmd-gold' },
+      { tab: 'settings', icon: UI_ICONS.menuOptions, label: 'OPTIONS', sub: 'SYSTEM', tone: 'cmd-slate' }
+    ];
 
     return `
-      <div class="arcade-menu-screen">
+      <div class="arcade-menu-screen hub-clean">
         <header class="arcade-status-bar">
           <div class="hi-badge">HI-W${state.stats.highestWave}</div>
           <div class="arcade-status-right">
@@ -339,73 +384,39 @@ export class HubController {
 
         <section class="arcade-title-hero">
           <h1 class="game-title">STARFALL</h1>
-          <div class="arcade-subtitle">GALACTIC DEFENSE • 199X</div>
+          <div class="arcade-subtitle">DEFEND THE LAST FRONTIER.</div>
         </section>
 
-        <section class="arcade-menu-dock">
-          <div class="loadout-strip">
-            <span class="loadout-ship">${ship.name}</span>
-            <div class="loadout-powers">${equippedChips}</div>
+        <section class="hub-command">
+          <div class="hub-loadout">
+            <div class="hub-loadout-ship">
+              <span class="hub-loadout-tag">ACTIVE HULL</span>
+              <strong>${ship.name}</strong>
+              <small>${ship.role}</small>
+            </div>
+            <div class="hub-loadout-meta">
+              <span>${powerCount} POWER${powerCount === 1 ? '' : 'S'}</span>
+              <span>${state.selectedProjectileId.toUpperCase()} AMMO</span>
+            </div>
           </div>
-
-          <button type="button" id="hub-launch-btn" class="arcade-start-btn">
+          <button type="button" id="hub-launch-btn" class="arcade-start-btn hub-deploy">
             <span class="cursor-arrow">►</span>
-            <span>START MISSION</span>
+            <span>DEPLOY</span>
           </button>
-
-          <div class="arcade-cmd-grid" role="navigation" aria-label="Game Menu">
-            <button type="button" class="arcade-cmd-btn cmd-cyan" data-open-tab="garage">
-              ${UI_ICONS.menuShips}
-              <span>SHIPS</span>
-              <small>${state.unlockedShips.length}/${SHIPS.length}</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-green" data-open-tab="upgrades">
-              ${UI_ICONS.menuUpgrades}
-              <span>UPGRADES</span>
-              <small>ARMORY</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-gold" data-open-tab="abilities">
-              ${UI_ICONS.menuPowers}
-              <span>POWERS</span>
-              <small>${state.equippedAbilities.length}/${ship.abilitySlots} EQP</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-cyan" data-open-tab="bullets">
-              ${UI_ICONS.attack}
-              <span>BULLETS</span>
-              <small>${state.unlockedProjectiles.length}/${PROJECTILES.length} AMMO</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-magenta" data-open-tab="cosmetics">
-              ${UI_ICONS.menuSkins}
-              <span>SKINS</span>
-              <small>PAINT BAY</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-orange" data-open-tab="stats">
-              ${UI_ICONS.menuStats}
-              <span>RECORDS</span>
-              <small>BEST W${state.stats.highestWave}</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-slate" data-open-tab="codex">
-              ${UI_ICONS.codex}
-              <span>CODEX</span>
-              <small>${state.discoveredEnemies.length}/${ENEMY_LIST.length} LOGGED</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-gold" data-open-tab="daily">
-              ${UI_ICONS.daily}
-              <span>DAILY</span>
-              <small>${state.daily.claimed ? 'CLAIMED' : 'READY'}</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-cyan" data-open-tab="training">
-              ${UI_ICONS.training}
-              <span>TRAINING</span>
-              <small>FREE ARENA</small>
-            </button>
-            <button type="button" class="arcade-cmd-btn cmd-slate" data-open-tab="settings">
-              ${UI_ICONS.menuOptions}
-              <span>OPTIONS</span>
-              <small>SYSTEM</small>
-            </button>
-          </div>
+          <p class="hub-next">${adv.completed ? 'CAMPAIGN COMPLETE — ALL SECTORS CLEAR' : `NEXT MISSION: ${advLabel}`}</p>
         </section>
+
+        <nav class="hub-nav" aria-label="Ship and records">
+          ${nav
+            .map(
+              (item) => `<button type="button" class="arcade-cmd-btn ${item.tone}" data-open-tab="${item.tab}">
+              ${item.icon}
+              <span>${item.label}</span>
+              <small>${item.sub}</small>
+            </button>`
+            )
+            .join('')}
+        </nav>
         <div class="menu-credit">MADE BY NCSTEMLABS</div>
       </div>
     `;
@@ -413,6 +424,10 @@ export class HubController {
 
   private renderSection(): string {
     switch (this.activeTab) {
+      case 'modes':
+        return this.renderModeSelect();
+      case 'prep':
+        return this.renderModePrep();
       case 'garage':
         return this.renderGarage();
       case 'bullets':
@@ -856,74 +871,7 @@ export class HubController {
   }
 
   private renderCodex(): string {
-    const state = saveManager.getState();
-
-    const enemyCards = ENEMY_LIST.map((enemy) => {
-      const found = state.discoveredEnemies.includes(enemy.id);
-      return `
-        <article class="codex-card ${found ? 'is-found' : 'is-locked'}">
-          <div class="codex-thumb-wrap">
-            ${this.thumbHtml(`enemy_${enemy.id}`, enemy.name, 'codex-thumb')}
-            ${found ? '' : '<span class="codex-lock">?</span>'}
-          </div>
-          <div class="codex-body">
-            <div class="codex-head">
-              <h3>${found ? enemy.name : 'UNKNOWN SIGNATURE'}</h3>
-              <span class="status-tag">${found ? 'LOGGED' : 'LOCKED'}</span>
-            </div>
-            <p class="card-desc">${
-              found ? enemy.description : 'Encounter this hostile in Classic mode to unlock its file.'
-            }</p>
-            <div class="mini-metrics">
-              <span>HP ${found ? enemy.hp : '???'}</span>
-              <span>SPD ${found ? enemy.speed : '???'}</span>
-              <span>DMG ${found ? enemy.damage : '???'}</span>
-              <span>COINS ${found ? enemy.coinReward : '???'}</span>
-            </div>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    const bossCards = BOSSES.map((boss) => {
-      const found = state.discoveredBosses.includes(boss.id);
-      return `
-        <article class="codex-card codex-boss ${found ? 'is-found' : 'is-locked'}">
-          <div class="codex-thumb-wrap">
-            ${this.thumbHtml(`boss_${boss.id}`, boss.name, 'codex-thumb')}
-            ${found ? '' : '<span class="codex-lock">?</span>'}
-          </div>
-          <div class="codex-body">
-            <div class="codex-head">
-              <h3>${found ? boss.name : 'UNKNOWN DREADNOUGHT'}</h3>
-              <span class="status-tag">${found ? 'LOGGED' : 'LOCKED'}</span>
-            </div>
-            <p class="card-desc">${
-              found ? `${boss.title} — ${boss.description}` : `Encounter this boss at wave ${boss.waveMilestone} to unlock its file.`
-            }</p>
-            <div class="mini-metrics">
-              <span>WAVE ${boss.waveMilestone}</span>
-              <span>HP ${found ? boss.baseHp : '???'}</span>
-              <span>BOUNTY ${found ? boss.coinReward : '???'}</span>
-            </div>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    return `
-      <section class="scroll-pane">
-        <div class="panel-card">
-          <h3>HOSTILE ARCHIVE (${state.discoveredEnemies.length}/${ENEMY_LIST.length})</h3>
-          <p class="muted-text">Every enemy type you meet in Classic mode is added to the archive automatically.</p>
-          <div class="codex-grid">${enemyCards}</div>
-        </div>
-        <div class="panel-card">
-          <h3>BOSS ARCHIVE (${state.discoveredBosses.length}/${BOSSES.length})</h3>
-          <div class="codex-grid">${bossCards}</div>
-        </div>
-      </section>
-    `;
+    return `<section class="codex-host" data-codex-root>${this.codexPanel.render()}</section>`;
   }
 
   private dailyProgress(): number {
@@ -1096,8 +1044,31 @@ export class HubController {
       </div>`;
     }).join('');
 
+    const modeRows = MODES.filter((m) => m.id !== 'training')
+      .map((m) => {
+        const rec = state.modeRecords[m.id];
+        const value =
+          m.id === 'timeAttack'
+            ? `${(rec?.bestScore ?? 0).toLocaleString()} PTS`
+            : m.id === 'adventure'
+            ? state.adventure.completed
+              ? 'COMPLETE'
+              : `SECTOR ${state.adventure.sector}/5`
+            : `WAVE ${rec?.bestValue ?? 0}`;
+        return `<div class="mode-record-row" style="--mode-accent:${m.accent}">
+          <strong>${m.title}</strong>
+          <span>${value}</span>
+          <small>${rec?.runs ?? 0} RUNS</small>
+        </div>`;
+      })
+      .join('');
+
     return `
       <section class="scroll-pane">
+        <div class="panel-card">
+          <h3>MODE RECORDS</h3>
+          <div class="mode-records">${modeRows}</div>
+        </div>
         <div class="panel-card">
           <h3>PILOT LOG</h3>
           <div class="stat-pills">
@@ -1158,23 +1129,29 @@ export class HubController {
         <div class="panel-card settings-card">
           <h3>AUDIO</h3>
           <label class="slider-row">
-            <span>MASTER VOL (${Math.round(set.masterVolume * 100)}%)</span>
-            <input id="set-master" type="range" min="0" max="100" value="${Math.round(set.masterVolume * 100)}" />
+            <span>MASTER VOL <b id="lbl-master">${Math.round(set.masterVolume * 100)}%</b></span>
+            <input id="set-master" type="range" min="0" max="100" value="${Math.round(set.masterVolume * 100)}" aria-label="Master volume" />
           </label>
-          <label class="slider-row">
-            <span>MUSIC VOL (${Math.round(set.musicVolume * 100)}%)</span>
-            <input id="set-music-vol" type="range" min="0" max="100" value="${Math.round(set.musicVolume * 100)}" />
+          <label class="slider-row${set.musicEnabled ? '' : ' is-muted'}">
+            <span>MUSIC VOL <b id="lbl-music">${Math.round(set.musicVolume * 100)}%</b></span>
+            <input id="set-music-vol" type="range" min="0" max="100" value="${Math.round(set.musicVolume * 100)}" aria-label="Music volume" />
           </label>
-          <label class="slider-row">
-            <span>SFX VOL (${Math.round(set.sfxVolume * 100)}%)</span>
-            <input id="set-sfx-vol" type="range" min="0" max="100" value="${Math.round(set.sfxVolume * 100)}" />
+          <label class="slider-row${set.sfxEnabled ? '' : ' is-muted'}">
+            <span>SFX VOL <b id="lbl-sfx">${Math.round(set.sfxVolume * 100)}%</b></span>
+            <input id="set-sfx-vol" type="range" min="0" max="100" value="${Math.round(set.sfxVolume * 100)}" aria-label="Sound effects volume" />
           </label>
+          <p class="muted-text">These sliders set the in-game level. The device volume buttons still control the overall level.</p>
 
           <div class="toggle-grid">
             <button id="toggle-music" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">${set.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff} MUSIC: ${set.musicEnabled ? 'ON' : 'OFF'}</button>
             <button id="toggle-sfx" class="toggle-btn ${set.sfxEnabled ? 'on' : ''}">${set.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} SOUND: ${set.sfxEnabled ? 'ON' : 'OFF'}</button>
             <button id="toggle-autofire" class="toggle-btn ${set.autoFire ? 'on' : ''}">AUTO-FIRE: ${set.autoFire ? 'ON' : 'OFF'}</button>
           </div>
+          <div class="modal-actions">
+            <button id="audio-test-sfx" class="btn-secondary">TEST SOUND</button>
+            <button id="audio-test-music" class="btn-secondary">TEST MUSIC</button>
+          </div>
+          <p class="muted-text" id="audio-status">AUDIO ENGINE: ${soundEngine.getContextState().toUpperCase()}</p>
         </div>
 
         <div class="panel-card settings-card">
@@ -1339,6 +1316,303 @@ export class HubController {
         };
         soundEngine.playClick();
         this.render();
+      };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE SELECT
+  // ---------------------------------------------------------------------------
+
+  public openModeSelect(): void {
+    this.activeTab = 'modes';
+    this.confirmReset = false;
+    this.render(false);
+  }
+
+  /** Opens the focused briefing screen for one mode. */
+  public openModePrep(id: GameMode): void {
+    this.activeModeId = id;
+    const adv = saveManager.getState().adventure;
+    if (id === 'adventure') this.prepSector = adv.sector;
+    this.activeTab = 'prep';
+    this.confirmReset = false;
+    this.render(false);
+  }
+
+  private modePips(n: number): string {
+    if (n === 0) return '<span class="mode-pips is-practice">PRACTICE</span>';
+    const pipsHtml = Array.from({ length: 5 })
+      .map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`)
+      .join('');
+    return `<span class="mode-pips">${pipsHtml}</span>`;
+  }
+
+  private modeRecordLine(id: GameMode): string {
+    const state = saveManager.getState();
+    const rec = state.modeRecords[id];
+    if (id === 'training') return 'NO REWARDS • NO RECORDS';
+    if (id === 'adventure') {
+      const adv = state.adventure;
+      return adv.completed
+        ? 'CAMPAIGN COMPLETE'
+        : `SECTOR ${adv.sector}/5 • ${adv.wave > 10 ? 'BOSS' : `WAVE ${adv.wave}`}`;
+    }
+    if (id === 'timeAttack') return `BEST ${(rec?.bestScore ?? 0).toLocaleString()} PTS • ${rec?.runs ?? 0} RUNS`;
+    if (id === 'bossRush') return `BEST WAVE ${rec?.bestValue ?? 0} • ${rec?.runs ?? 0} RUNS`;
+    if (id === 'hardcore') return `BEST WAVE ${rec?.bestValue ?? 0} • ${rec?.runs ?? 0} RUNS`;
+    return `BEST WAVE ${state.stats.highestWave} • ${rec?.runs ?? 0} RUNS`;
+  }
+
+  private renderModeSelect(): string {
+    const cards = MODES.map((m) => {
+      return `<button type="button" class="mode-card" data-mode-card="${m.id}" style="--mode-accent:${m.accent}">
+        <span class="mode-card-top">
+          <strong>${m.title}</strong>
+          ${this.modePips(m.difficulty)}
+        </span>
+        <span class="mode-card-tag">${m.tagline}</span>
+        <span class="mode-card-desc">${m.description}</span>
+        <span class="mode-card-record">${this.modeRecordLine(m.id)}</span>
+        <span class="mode-card-cta">OPEN BRIEFING ►</span>
+      </button>`;
+    }).join('');
+
+    return `
+      <section class="mode-select">
+        <p class="mode-select-hint">Pick a mode to open its briefing. Nothing starts until you confirm.</p>
+        <div class="mode-grid">${cards}</div>
+      </section>
+    `;
+  }
+
+  private renderCampaignMap(): string {
+    const adv = saveManager.getState().adventure;
+    const inspected = getSectorDef(this.prepSector);
+    const nodes = ADVENTURE_SECTORS.map((sector) => {
+      const done = adv.completed || sector.index < adv.sector;
+      const current = !adv.completed && sector.index === adv.sector;
+      const stateClass = done ? 'is-done' : current ? 'is-current' : 'is-locked';
+      const active = sector.index === inspected.index ? 'is-inspected' : '';
+      return `<button type="button" class="campaign-node ${stateClass} ${active}" data-sector="${sector.index}" style="--sector-accent:${sector.accent}">
+        <span class="campaign-index">${String(sector.index).padStart(2, '0')}</span>
+        <span class="campaign-name">${sector.name}</span>
+        <span class="campaign-state">${done ? 'CLEARED' : current ? 'CURRENT' : 'LOCKED'}</span>
+      </button>`;
+    }).join('');
+
+    return `
+      <div class="campaign-map" role="list" aria-label="Campaign map">${nodes}</div>
+      <div class="campaign-brief" style="--sector-accent:${inspected.accent}">
+        <div class="campaign-brief-head">
+          <strong>${inspected.name}</strong>
+          <span>SECTOR ${inspected.index} • ${inspected.mission}</span>
+        </div>
+        <p>${inspected.briefing}</p>
+        <div class="campaign-boss">
+          <span class="status-tag">BOSS</span>
+          <strong>${inspected.bossName}</strong>
+          <em>${inspected.bossAbility}</em>
+          <p>${inspected.bossIntel}</p>
+        </div>
+        <ul class="campaign-beats">${inspected.story.map((line) => `<li>${line}</li>`).join('')}</ul>
+      </div>
+    `;
+  }
+
+  private renderModePrep(): string {
+    const mode = getModeDef(this.activeModeId);
+    const state = saveManager.getState();
+    const ship = SHIPS.find((sh) => sh.id === state.selectedShipId) ?? SHIPS[0];
+    const abilityChips = state.equippedAbilities.length
+      ? state.equippedAbilities
+          .map((id) => {
+            const ab = ABILITIES.find((a) => a.id === id);
+            return `<span class="prep-chip">${ab?.name ?? id}</span>`;
+          })
+          .join('')
+      : '<span class="muted-text">NO POWERS EQUIPPED</span>';
+    const loadout = `
+      <article class="prep-card">
+        <h3>LOADOUT</h3>
+        <div class="prep-ship">
+          ${this.thumbHtml(ship ? `ship_${ship.id}` : 'ship_vanguard', ship.name, 'prep-thumb')}
+          <div>
+            <strong>${ship.name}</strong>
+            <small>${ship.role}</small>
+            <div class="prep-stats">
+              <span>HULL ${ship.baseHp}</span>
+              <span>SHIELD ${ship.baseShield}</span>
+              <span>DMG ${ship.damage}</span>
+            </div>
+          </div>
+        </div>
+        <div class="prep-chips">${abilityChips}</div>
+        <button type="button" class="px-btn px-btn-wide" data-open-tab="garage">EDIT LOADOUT</button>
+      </article>`;
+
+    let body = '';
+    if (mode.id === 'adventure') {
+      const adv = state.adventure;
+      const startLabel = adv.completed ? 'REPLAY CAMPAIGN' : adv.sector > 1 || adv.wave > 1 ? 'CONTINUE CAMPAIGN' : 'BEGIN CAMPAIGN';
+      body = `
+        <article class="prep-card prep-card-wide">
+          <h3>CAMPAIGN MAP</h3>
+          ${this.renderCampaignMap()}
+        </article>
+        ${loadout}
+        <div class="prep-actions">
+          <button type="button" id="prep-start-btn" class="arcade-start-btn">
+            <span class="cursor-arrow">►</span><span>${startLabel}</span>
+          </button>
+          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
+        </div>`;
+    } else if (mode.id === 'training') {
+      body = `
+        <article class="prep-card">
+          <h3>ARENA SETTINGS</h3>
+          <p class="muted-text">Choose which hostiles spawn, whether they move or shoot, and which boss joins the arena. Training never grants coins, XP or records.</p>
+          <button type="button" id="prep-training-btn" class="arcade-start-btn">
+            <span class="cursor-arrow">►</span><span>OPEN TRAINING</span>
+          </button>
+        </article>
+        ${loadout}
+        <div class="prep-actions">
+          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
+        </div>`;
+    } else {
+      const rec = state.modeRecords[mode.id];
+      const extra =
+        mode.id === 'timeAttack'
+          ? `<div class="prep-metric"><span>TIME LIMIT</span><strong>3:00</strong></div>
+             <div class="prep-metric"><span>PERSONAL BEST</span><strong>${(rec?.bestScore ?? 0).toLocaleString()}</strong></div>`
+          : mode.id === 'bossRush'
+          ? `<div class="prep-metric"><span>MOST BOSSES CLEARED</span><strong>WAVE ${rec?.bestValue ?? 0}</strong></div>
+             <div class="prep-metric"><span>WAVE PACKS</span><strong>1 / 2 / 3 BOSSES</strong></div>`
+          : mode.id === 'hardcore'
+          ? `<div class="prep-metric"><span>BEST WAVE</span><strong>${rec?.bestValue ?? 0}</strong></div>
+             <div class="prep-metric"><span>REVIVES</span><strong>NONE</strong></div>
+             <p class="prep-warn">Death ends the run. You cannot continue from a previous wave.</p>`
+          : `<div class="prep-metric"><span>BEST WAVE</span><strong>${state.stats.highestWave}</strong></div>
+             <div class="prep-metric"><span>RUNS PLAYED</span><strong>${rec?.runs ?? 0}</strong></div>`;
+      const bossPreview =
+        mode.id === 'bossRush'
+          ? `<div class="prep-bosses">${BOSSES.slice(0, 5)
+              .map((b) => `<span class="prep-boss">${b.name}</span>`)
+              .join('')}</div>`
+          : '';
+      body = `
+        <article class="prep-card">
+          <h3>MODE INTEL</h3>
+          <div class="prep-metrics">${extra}</div>
+          <ul class="mode-rules">${mode.rules.map((r) => `<li>${r}</li>`).join('')}</ul>
+          ${bossPreview}
+          <button type="button" id="prep-start-btn" class="arcade-start-btn">
+            <span class="cursor-arrow">►</span><span>START ${mode.title}</span>
+          </button>
+        </article>
+        ${loadout}
+        <div class="prep-actions">
+          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
+        </div>`;
+    }
+
+    return `
+      <section class="mode-prep" style="--mode-accent:${mode.accent}">
+        <header class="prep-head">
+          <div>
+            <span class="prep-tag">${mode.tagline} • ${mode.difficultyLabel}</span>
+            <h2>${mode.title}</h2>
+            <p>${mode.description}</p>
+          </div>
+          ${this.modePips(mode.difficulty)}
+        </header>
+        <div class="prep-grid">${body}</div>
+      </section>
+    `;
+  }
+
+  private openTrainingTab(fromModes = false): void {
+    this.trainingFromModes = fromModes || this.activeTab === 'modes' || this.activeTab === 'prep';
+    const current = saveManager.getState();
+    const currentShip = SHIPS.find((sh) => sh.id === current.selectedShipId) ?? SHIPS[0];
+    this.trainingDraft.shipId = current.selectedShipId;
+    this.trainingDraft.abilities = current.equippedAbilities.slice(0, currentShip.abilitySlots);
+    this.trainingDraft.projectileId = current.selectedProjectileId;
+    this.activeTab = 'training';
+    this.confirmReset = false;
+    this.render(false);
+  }
+
+  private beginMode(id: GameMode): void {
+    const state = saveManager.getState();
+    if (id === 'training') {
+      this.openTrainingTab();
+      return;
+    }
+    if (id === 'adventure') {
+      if (state.adventure.completed) {
+        state.adventure.sector = 1;
+        state.adventure.wave = 1;
+        saveManager.persist(state);
+      }
+      const sector = state.adventure.sector;
+      const wave = state.adventure.wave;
+      this.onStartMode('adventure', { sector, wave });
+      return;
+    }
+    this.onStartMode(id, null);
+  }
+
+  private bindModeEvents(): void {
+    if (!this.root) return;
+    if (this.activeTab !== 'modes' && this.activeTab !== 'prep') return;
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-mode-card]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.modeCard as GameMode | undefined;
+        if (!id) return;
+        soundEngine.playClick();
+        this.openModePrep(id);
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sector]').forEach((btn) => {
+      btn.onclick = () => {
+        const sector = Number(btn.dataset.sector);
+        if (!Number.isFinite(sector)) return;
+        const adv = saveManager.getState().adventure;
+        if (!adv.completed && sector > adv.sector) return;
+        soundEngine.playClick();
+        this.prepSector = sector;
+        this.render(false);
+      };
+    });
+
+    const changeMode = this.root.querySelector<HTMLButtonElement>('#prep-change-mode');
+    if (changeMode) {
+      changeMode.onclick = () => {
+        soundEngine.playClick();
+        this.activeTab = 'modes';
+        this.render(false);
+      };
+    }
+
+    const trainingBtn = this.root.querySelector<HTMLButtonElement>('#prep-training-btn');
+    if (trainingBtn) {
+      trainingBtn.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playPurchase();
+        this.openTrainingTab(true);
+      };
+    }
+
+    const start = this.root.querySelector<HTMLButtonElement>('#prep-start-btn');
+    if (start) {
+      start.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playPurchase();
+        this.beginMode(this.activeModeId);
       };
     }
   }
@@ -1611,23 +1885,63 @@ export class HubController {
     const musicVolEl = this.root.querySelector<HTMLInputElement>('#set-music-vol');
     const sfxVolEl = this.root.querySelector<HTMLInputElement>('#set-sfx-vol');
 
-    const updateAudio = () => {
+    /**
+     * Applies volume changes live on every input event. The page is NOT
+     * re-rendered while dragging, so the slider keeps focus and stays smooth.
+     */
+    const updateAudio = (live: boolean) => {
       const state = saveManager.getState();
       if (masterEl) state.settings.masterVolume = Number(masterEl.value) / 100;
       if (musicVolEl) state.settings.musicVolume = Number(musicVolEl.value) / 100;
       if (sfxVolEl) state.settings.sfxVolume = Number(sfxVolEl.value) / 100;
       saveManager.persist(state);
+      soundEngine.unlock();
       soundEngine.configure(state.settings);
-      this.render();
+      const setLabel = (id: string, value: number) => {
+        const el = this.root?.querySelector<HTMLElement>(`#${id}`);
+        if (el) el.textContent = `${Math.round(value * 100)}%`;
+      };
+      setLabel('lbl-master', state.settings.masterVolume);
+      setLabel('lbl-music', state.settings.musicVolume);
+      setLabel('lbl-sfx', state.settings.sfxVolume);
+      if (!live && state.settings.sfxEnabled) soundEngine.playClick();
     };
 
-    if (masterEl) masterEl.onchange = updateAudio;
-    if (musicVolEl) musicVolEl.onchange = updateAudio;
-    if (sfxVolEl) sfxVolEl.onchange = updateAudio;
+    for (const el of [masterEl, musicVolEl, sfxVolEl]) {
+      if (!el) continue;
+      el.oninput = () => updateAudio(true);
+      el.onchange = () => updateAudio(false);
+    }
 
-    const bindToggle = (
+    const bindToggle = (selector: string, key: 'autoFire' | 'particlesEnabled') => {
+      const btn = this.root?.querySelector<HTMLButtonElement>(selector);
+      if (!btn) return;
+      btn.onclick = () => {
+        const state = saveManager.getState();
+        state.settings[key] = !state.settings[key];
+        saveManager.persist(state);
+        soundEngine.playClick();
+        this.render();
+      };
+    };
+
+    const statusEl = this.root.querySelector<HTMLElement>('#audio-status');
+    const setStatus = (extra = ''): void => {
+      if (!statusEl) return;
+      const state = saveManager.getState().settings;
+      const ctx = soundEngine.getContextState();
+      const parts = [
+        `ENGINE: ${ctx.toUpperCase()}`,
+        `MUSIC ${state.musicEnabled ? 'ON' : 'MUTED'}`,
+        `SOUND ${state.sfxEnabled ? 'ON' : 'MUTED'}`
+      ];
+      if (extra) parts.push(extra);
+      statusEl.textContent = parts.join(' • ');
+    };
+
+    const bindToggleWithAudio = (
       selector: string,
-      key: 'musicEnabled' | 'sfxEnabled' | 'autoFire' | 'particlesEnabled'
+      key: 'musicEnabled' | 'sfxEnabled'
     ) => {
       const btn = this.root?.querySelector<HTMLButtonElement>(selector);
       if (!btn) return;
@@ -1635,14 +1949,50 @@ export class HubController {
         const state = saveManager.getState();
         state.settings[key] = !state.settings[key];
         saveManager.persist(state);
+        soundEngine.unlock();
         soundEngine.configure(state.settings);
         soundEngine.playClick();
-        this.render();
+        // Update in place so muting is instant and does not re-render the page.
+        const on = state.settings[key];
+        btn.classList.toggle('on', on);
+        if (key === 'musicEnabled') {
+          btn.innerHTML = `${on ? UI_ICONS.musicOn : UI_ICONS.musicOff} MUSIC: ${on ? 'ON' : 'OFF'}`;
+        } else {
+          btn.innerHTML = `${on ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} SOUND: ${on ? 'ON' : 'OFF'}`;
+        }
+        const inputId = key === 'musicEnabled' ? 'set-music-vol' : 'set-sfx-vol';
+        const row = this.root?.querySelector<HTMLElement>(`#${inputId}`)?.closest('.slider-row');
+        row?.classList.toggle('is-muted', !on);
+        setStatus();
       };
     };
 
-    bindToggle('#toggle-music', 'musicEnabled');
-    bindToggle('#toggle-sfx', 'sfxEnabled');
+    const testSfx = this.root.querySelector<HTMLButtonElement>('#audio-test-sfx');
+    if (testSfx) {
+      testSfx.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playPowerUp();
+        setStatus('^ SOUND TEST PLAYED');
+      };
+    }
+
+    const testMusic = this.root.querySelector<HTMLButtonElement>('#audio-test-music');
+    if (testMusic) {
+      testMusic.onclick = () => {
+        soundEngine.unlock();
+        const state = saveManager.getState();
+        soundEngine.configure(state.settings);
+        if (soundEngine.getMusicMode() === 'none' || soundEngine.getMusicMode() === 'hub') {
+          soundEngine.setMusicMode('none');
+          window.setTimeout(() => soundEngine.setMusicMode('hub'), 80);
+        }
+        setStatus('^ MUSIC TEST PLAYING');
+      };
+    }
+
+
+    bindToggleWithAudio('#toggle-music', 'musicEnabled');
+    bindToggleWithAudio('#toggle-sfx', 'sfxEnabled');
     bindToggle('#toggle-autofire', 'autoFire');
     bindToggle('#toggle-particles', 'particlesEnabled');
 

@@ -33,6 +33,9 @@ const config: Phaser.Types.Core.GameConfig = {
 
 const game = new Phaser.Game(config);
 
+// Expose the running game so automated tests and the console can inspect scenes.
+(window as unknown as { game?: Phaser.Game }).game = game;
+
 if (container && typeof ResizeObserver !== 'undefined') {
   const ro = new ResizeObserver(() => {
     const w = Math.max(240, Math.round(container.clientWidth));

@@ -710,6 +710,146 @@ const ENEMY_GRIDS: Record<string, string[]> = {
     '..OAO....OAO....',
     '...OO.....OO....',
     '................'
+  ],
+  skirmisher: [
+    '..............',
+    '.OO........OO.',
+    '.OAO......OAO.',
+    '..OAO.OO.OAO..',
+    '...OAPPPPAO...',
+    '...OPWGGWPO...',
+    '..OAPPPPPPAO..',
+    '..OAO.OPPO.OAO',
+    '..OO..OPPO..OO',
+    '......OAAO....',
+    '.......OO.....',
+    '..............'
+  ],
+  artillery: [
+    '..............',
+    '.OOOOOOOOOOOO.',
+    'OAHHHHHHHHHHAO',
+    'OAPPPPPPPPPPAO',
+    '.OAPPWWWWPPAO.',
+    '..OAPWGGWWPAO.',
+    '..OAPPPPPPPAO.',
+    '...OAPDDDPAO..',
+    '..OAPPPPPPPAO.',
+    '..OAO.OO.OAO..',
+    '...O..OO..O...',
+    '..............'
+  ],
+  charger: [
+    '......OO......',
+    '.....OAAO.....',
+    '....OAHHAO....',
+    '...OAPPPPAO...',
+    '..OAPWGGWPAO..',
+    '..OAPWWWWPAO..',
+    '.OAPPPPPPPPPAO',
+    '.OAO.OPPPO.OAO',
+    '.OO..OPPPO..OO',
+    '.....OPPO.....',
+    '......OO......',
+    '..............'
+  ],
+  carrier: [
+    '...OO....OO...',
+    '..OAAO..OAAO..',
+    '.OAPPPOOPPPAO.',
+    'OAPPPPPPPPPPAO',
+    'OAPPDWWWWDPPAO',
+    'OAPPDWGGWDPPAO',
+    '.OAPPPPPPPPPAO',
+    '..OAPPPPPPPAO.',
+    '...OAPDDDPAO..',
+    '...OAO.OOAO...',
+    '....O...O.....',
+    '..............'
+  ],
+  sower: [
+    '..............',
+    '..O..OOOO..O..',
+    '.OADOAPPAODAO.',
+    '.OAPPPPPPPPPO.',
+    '..OAPWGGWPAO..',
+    '.OAPPPPPPPPPO.',
+    '.OADOAPPAODAO.',
+    '..O..OOOO..O..',
+    '.....OPPO.....',
+    '.....OAAO.....',
+    '......OO......',
+    '..............'
+  ],
+  repair: [
+    '..............',
+    '...OO....OO...',
+    '..OAAO..OAAO..',
+    '..OAPPOOPPAO..',
+    '.OAPPPWWPPPAO.',
+    '.OAPPWGGWPPAO.',
+    '.OAPPWWWWPPAO.',
+    '..OAPPPPPPAO..',
+    '...OAPPPPAO...',
+    '....OAAAAO....',
+    '.....OOOO.....',
+    '..............'
+  ],
+  disruptor: [
+    '...O......O...',
+    '..OAO....OAO..',
+    '..OAPOOOOOAPO.',
+    '.OAPPPPPPPPPO.',
+    '.OAPPDWWWDPPO.',
+    '.OAPPDWGWDPPO.',
+    '.OAPPDWWWDPPO.',
+    '..OAPPPPPPPO..',
+    '...OAPPDDPO...',
+    '....OAPPPO....',
+    '.....OAAO.....',
+    '......OO......'
+  ],
+  summoner: [
+    '..OOO....OOO..',
+    '.OAAAO..OAAAO.',
+    'OAPPPPPPPPPPAO',
+    'OAPPPDDDDPPPAO',
+    'OAPPDWGGWDPPAO',
+    'OAPPDWWWWDPPAO',
+    'OAPPPDDDDPPPAO',
+    '.OAPPPPPPPPPO.',
+    '..OAPPPPPPAO..',
+    '..OAO.OO.OAO..',
+    '...O..OO..O...',
+    '..............'
+  ],
+  hunter: [
+    '......OO......',
+    '.....OAAO.....',
+    '....OAPPAO....',
+    '...OAPPPPAO...',
+    '..OAPWGGWPAO..',
+    '.OAPPPPPPPPPO.',
+    'OAPO.OPPPO.OAO',
+    'OAO..OPPPO..AO',
+    'OO...OPPO...OO',
+    '.....OAAO.....',
+    '......OO......',
+    '..............'
+  ],
+  guard: [
+    '..OOOOOOOOOO..',
+    '.OAHHHHHHHHAO.',
+    '.OAPPPPPPPPAO.',
+    'OAPPDWWWDPPPAO',
+    'OAPPDWGGWDPPAO',
+    'OAPPDWWWDPPPAO',
+    '.OAPPPPPPPPAO.',
+    '.OAPPDDDDPPAO.',
+    '..OAPPPPPPAO..',
+    '..OAO.OO.OAO..',
+    '...O..OO..O...',
+    '..............'
   ]
 };
 
@@ -868,6 +1008,38 @@ export function generateAllPixelTextures(scene: Phaser.Scene): void {
       },
       3
     );
+  }
+
+  // 2b. Variant tiers reuse the hull silhouette with a rank marker and hotter palette
+  for (const enemy of ENEMY_LIST) {
+    const baseGrid = ENEMY_GRIDS[enemy.id] ?? ENEMY_GRIDS.scout;
+    const tiers: Array<{ v: number; accent: number; hull: number }> = [
+      { v: 2, accent: 0xfde047, hull: 1.14 },
+      { v: 3, accent: 0xfb7185, hull: 1.28 },
+      { v: 4, accent: 0xffffff, hull: 1.45 }
+    ];
+    for (const tier of tiers) {
+      const grid = baseGrid.map((row, i) => {
+        if (i !== 0) return row;
+        const mid = Math.max(1, Math.floor(row.length / 2) - 1);
+        return `${row.slice(0, mid)}AA${row.slice(mid + 2)}`;
+      });
+      drawPixelGrid(
+        scene,
+        `enemy_${enemy.id}_v${tier.v}`,
+        grid,
+        {
+          O: shadeHex(enemy.primaryColor, 0.2),
+          D: shadeHex(enemy.primaryColor, 0.55),
+          P: shadeHex(enemy.primaryColor, tier.hull),
+          H: shadeHex(enemy.primaryColor, tier.hull + 0.2),
+          A: tier.accent,
+          W: 0xffffff,
+          G: 0xfef08a
+        },
+        3
+      );
+    }
   }
 
   // 3. Boss sprites (distinct 24x20 pixel warships at 4px = 96x80px)

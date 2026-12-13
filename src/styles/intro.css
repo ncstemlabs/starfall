@@ -1,0 +1,440 @@
+/* ── STARFALL INTRO ───────────────────────────────────────────────────────
+   Cinematic opening screen. Only transforms and opacity are animated.
+   ───────────────────────────────────────────────────────────────────────── */
+
+.intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 80% at 50% 8%, #0b1c3d 0%, #060c1e 46%, #02040c 100%);
+  color: #e2e8f0;
+  font-family: inherit;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  opacity: 1;
+  transition: opacity 420ms ease;
+  contain: layout paint;
+  touch-action: none;
+}
+
+.intro-overlay.is-leaving {
+  opacity: 0;
+}
+
+.intro-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* ── parallax star fields ─────────────────────────────────────────────── */
+
+.intro-stars {
+  position: absolute;
+  left: -10%;
+  top: -50%;
+  width: 120%;
+  height: 200%;
+  background-repeat: repeat;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.intro-stars--far {
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(226, 232, 240, 0.7) 50%, transparent 51%),
+    radial-gradient(1px 1px at 42% 62%, rgba(191, 219, 254, 0.55) 50%, transparent 51%),
+    radial-gradient(1px 1px at 78% 34%, rgba(226, 232, 240, 0.6) 50%, transparent 51%),
+    radial-gradient(1px 1px at 63% 88%, rgba(148, 163, 184, 0.5) 50%, transparent 51%),
+    radial-gradient(1px 1px at 26% 78%, rgba(226, 232, 240, 0.45) 50%, transparent 51%),
+    radial-gradient(1px 1px at 91% 71%, rgba(191, 219, 254, 0.5) 50%, transparent 51%);
+  background-size: 340px 340px;
+  opacity: 0.9;
+  animation: intro-drift-far 46s linear infinite;
+}
+
+.intro-stars--mid {
+  background-image:
+    radial-gradient(1.4px 1.4px at 22% 26%, #dbeafe 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 68% 52%, #c7d2fe 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 44% 82%, #e0f2fe 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 86% 14%, #f8fafc 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 8% 64%, #dbeafe 50%, transparent 51%);
+  background-size: 420px 420px;
+  opacity: 0.85;
+  animation: intro-drift-mid 28s linear infinite;
+}
+
+.intro-stars--near {
+  background-image:
+    radial-gradient(2px 2px at 16% 44%, #f8fafc 50%, transparent 51%),
+    radial-gradient(2px 2px at 58% 22%, #bae6fd 50%, transparent 51%),
+    radial-gradient(2px 2px at 82% 68%, #f8fafc 50%, transparent 51%),
+    radial-gradient(2px 2px at 36% 92%, #e0f2fe 50%, transparent 51%);
+  background-size: 560px 560px;
+  opacity: 0.9;
+  animation: intro-drift-near 16s linear infinite;
+}
+
+@keyframes intro-drift-far {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-18px, 340px, 0); }
+}
+@keyframes intro-drift-mid {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(22px, 420px, 0); }
+}
+@keyframes intro-drift-near {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-30px, 560px, 0); }
+}
+
+/* ── nebulae ──────────────────────────────────────────────────────────── */
+
+.intro-nebula {
+  position: absolute;
+  width: 78vmin;
+  height: 78vmin;
+  border-radius: 50%;
+  filter: blur(26px);
+  opacity: 0.5;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.intro-nebula--violet {
+  top: -18vmin;
+  left: -26vmin;
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.55) 0%, rgba(76, 29, 149, 0.2) 45%, transparent 70%);
+  animation: intro-nebula-a 34s ease-in-out infinite alternate;
+}
+
+.intro-nebula--cyan {
+  bottom: -24vmin;
+  right: -22vmin;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.4) 0%, rgba(8, 47, 73, 0.18) 48%, transparent 72%);
+  animation: intro-nebula-b 40s ease-in-out infinite alternate;
+}
+
+@keyframes intro-nebula-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(4vmin, 3vmin, 0) scale(1.08); }
+}
+@keyframes intro-nebula-b {
+  from { transform: translate3d(0, 0, 0) scale(1.05); }
+  to { transform: translate3d(-3vmin, -4vmin, 0) scale(1); }
+}
+
+/* ── distant planet ───────────────────────────────────────────────────── */
+
+.intro-planet {
+  position: absolute;
+  right: -14vmin;
+  top: 16vmin;
+  width: 52vmin;
+  height: 52vmin;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 30%, #7dd3fc 0%, #2563eb 38%, #1e1b4b 72%, #0b1024 100%);
+  box-shadow:
+    0 0 6vmin rgba(56, 189, 248, 0.35),
+    inset -3vmin -4vmin 9vmin rgba(2, 6, 23, 0.9);
+  opacity: 0.55;
+  pointer-events: none;
+  animation: intro-planet-float 24s ease-in-out infinite alternate;
+}
+
+.intro-planet::after {
+  content: '';
+  position: absolute;
+  inset: -14%;
+  border-radius: 50%;
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  transform: rotate(-18deg) scaleY(0.32);
+}
+
+@keyframes intro-planet-float {
+  from { transform: translate3d(0, -1.5vmin, 0); }
+  to { transform: translate3d(-1vmin, 2.5vmin, 0); }
+}
+
+/* ── ship ─────────────────────────────────────────────────────────────── */
+
+.intro-ship-rig {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  width: 96px;
+  height: 120px;
+  margin: -60px 0 0 -48px;
+  pointer-events: none;
+  animation: intro-ship-drift 9s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes intro-ship-drift {
+  0% { transform: translate3d(-26px, 14px, 0) rotate(-3deg); }
+  50% { transform: translate3d(6px, -10px, 0) rotate(2deg); }
+  100% { transform: translate3d(28px, 18px, 0) rotate(-2deg); }
+}
+
+.intro-ship {
+  position: absolute;
+  inset: 0;
+  background: #e2e8f0;
+  clip-path: polygon(
+    50% 0%,
+    64% 26%,
+    92% 60%,
+    74% 62%,
+    66% 78%,
+    56% 74%,
+    50% 100%,
+    44% 74%,
+    34% 78%,
+    26% 62%,
+    8% 60%,
+    36% 26%
+  );
+  background-image:
+    linear-gradient(180deg, #f8fafc 0%, #94a3b8 42%, #475569 70%, #1e293b 100%);
+  filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
+  transform: scale(0.72);
+  transform-origin: 50% 50%;
+}
+
+.intro-ship::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  width: 22%;
+  height: 34%;
+  margin-left: -11%;
+  background: linear-gradient(180deg, #7dd3fc, #0284c7);
+  clip-path: polygon(50% 0%, 100% 42%, 50% 100%, 0% 42%);
+}
+
+.intro-ship::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 34%;
+  height: 8%;
+  margin-left: -17%;
+  background: #facc15;
+  opacity: 0.85;
+}
+
+.intro-thruster {
+  position: absolute;
+  left: 50%;
+  top: 92%;
+  width: 22px;
+  height: 46px;
+  margin-left: -11px;
+  background: linear-gradient(180deg, #fde68a 0%, #fb923c 45%, rgba(239, 68, 68, 0) 100%);
+  filter: blur(2px);
+  transform-origin: 50% 0%;
+  animation: intro-thruster 130ms steps(3, end) infinite alternate;
+}
+
+.intro-thruster--soft {
+  width: 46px;
+  height: 74px;
+  margin-left: -23px;
+  opacity: 0.4;
+  filter: blur(7px);
+  animation-duration: 260ms;
+}
+
+@keyframes intro-thruster {
+  from { transform: scaleY(0.72) scaleX(0.9); opacity: 0.75; }
+  to { transform: scaleY(1.12) scaleX(1.06); opacity: 1; }
+}
+
+/* ── title block ──────────────────────────────────────────────────────── */
+
+.intro-copy {
+  position: relative;
+  z-index: 3;
+  text-align: center;
+  padding: 0 24px;
+  animation: intro-copy-in 1100ms ease both;
+  pointer-events: none;
+}
+
+@keyframes intro-copy-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.intro-kicker {
+  font-size: 10px;
+  letter-spacing: 0.5em;
+  color: #7dd3fc;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+  opacity: 0.85;
+}
+
+.intro-title {
+  margin: 0;
+  font-size: clamp(34px, 12vw, 58px);
+  letter-spacing: 0.14em;
+  line-height: 1;
+  color: #f8fafc;
+  text-shadow:
+    0 0 12px rgba(56, 189, 248, 0.65),
+    0 6px 0 rgba(2, 32, 71, 0.9);
+  animation: intro-title-glow 5s ease-in-out infinite alternate;
+}
+
+@keyframes intro-title-glow {
+  from { text-shadow: 0 0 10px rgba(56, 189, 248, 0.45), 0 6px 0 rgba(2, 32, 71, 0.9); }
+  to { text-shadow: 0 0 22px rgba(125, 211, 252, 0.85), 0 6px 0 rgba(2, 32, 71, 0.9); }
+}
+
+.intro-tagline {
+  margin-top: 14px;
+  font-size: clamp(9px, 2.8vw, 12px);
+  letter-spacing: 0.32em;
+  color: #bae6fd;
+  text-transform: uppercase;
+  opacity: 0.9;
+}
+
+.intro-prompt {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(12% + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  color: #e2e8f0;
+  padding: 10px 18px;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  background: rgba(2, 6, 23, 0.55);
+  opacity: 0;
+  animation: intro-prompt-in 500ms ease 900ms both, intro-prompt-blink 1600ms steps(2, end) 1400ms infinite;
+  white-space: nowrap;
+}
+
+@keyframes intro-prompt-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(6px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+@keyframes intro-prompt-blink {
+  0%, 62% { color: #e2e8f0; border-color: rgba(125, 211, 252, 0.45); }
+  63%, 100% { color: #7dd3fc; border-color: rgba(125, 211, 252, 0.9); }
+}
+
+/* ── fly-out transition ───────────────────────────────────────────────── */
+
+.intro-streak {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 6px;
+  height: 40vh;
+  margin-left: -3px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.9));
+  opacity: 0;
+  filter: blur(1px);
+  transform-origin: 50% 100%;
+}
+
+.intro-flash {
+  position: absolute;
+  inset: 0;
+  background: var(--intro-accent, #38bdf8);
+  opacity: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+.intro-overlay.is-flying .intro-ship-rig {
+  animation: intro-launch 520ms cubic-bezier(0.45, 0, 1, 1) forwards;
+}
+
+.intro-overlay.is-flying .intro-streak {
+  animation: intro-streak 520ms ease-out forwards;
+}
+
+.intro-overlay.is-flying .intro-flash {
+  animation: intro-flash 520ms ease-out forwards;
+}
+
+.intro-overlay.is-flying .intro-copy,
+.intro-overlay.is-flying .intro-prompt {
+  animation: intro-copy-out 260ms ease forwards;
+}
+
+@keyframes intro-launch {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+  45% { transform: translate3d(0, -18px, 0) scale(1.06); opacity: 1; }
+  100% { transform: translate3d(28vw, -120vh, 0) scale(0.5); opacity: 0; }
+}
+
+@keyframes intro-streak {
+  0% { opacity: 0; transform: scaleY(0.2); }
+  35% { opacity: 0.85; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(2.2) translateY(-30vh); }
+}
+
+@keyframes intro-flash {
+  0% { opacity: 0; }
+  30% { opacity: 0.32; }
+  100% { opacity: 0; }
+}
+
+@keyframes intro-copy-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, -18px, 0); }
+}
+
+/* ── accessibility ────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-stars,
+  .intro-nebula,
+  .intro-planet,
+  .intro-ship-rig,
+  .intro-thruster,
+  .intro-title,
+  .intro-prompt {
+    animation: none !important;
+  }
+
+  .intro-copy {
+    animation-duration: 1ms;
+  }
+
+  .intro-overlay.is-flying .intro-ship-rig {
+    animation-duration: 1ms;
+  }
+
+  .intro-overlay.is-flying .intro-flash {
+    animation: none !important;
+    opacity: 0.18;
+  }
+}
+
+@media (max-height: 640px) {
+  .intro-ship-rig {
+    top: 34%;
+    transform: scale(0.86);
+  }
+  .intro-prompt {
+    bottom: calc(8% + env(safe-area-inset-bottom));
+  }
+  .intro-planet {
+    top: 6vmin;
+  }
+}

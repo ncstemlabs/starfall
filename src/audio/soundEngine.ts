@@ -1,8 +1,13 @@
 import { GameSettings } from '../types/game';
 
-type MusicMode = 'none' | 'hub' | 'combat' | 'boss';
+export type MusicMode = 'none' | 'hub' | 'combat' | 'boss';
 
 // Helper note frequencies (Hz)
+function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(1, v));
+}
+
 const N = {
   _: 0,
   E2: 82.41, F2: 87.31, G2: 98.0, Gs2: 103.83, A2: 110.0, Bb2: 116.54, B2: 123.47,
@@ -49,6 +54,21 @@ const BOSS_BASS: number[] = [
   N.F2, N.F2, N.F3, N.E2, N.D3, N.B2, N.Gs2, N.E2
 ];
 
+/** Ceiling for the music bus so a full music slider stays comfortable. */
+const MUSIC_BUS_MAX = 0.62;
+const FADE_STEP_SEC = 0.012;
+
+type AudioContextCtor = typeof AudioContext;
+
+function resolveAudioContextCtor(): AudioContextCtor | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext ||
+    null
+  );
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private settings: GameSettings | null = null;
@@ -56,7 +76,13 @@ class SoundEngine {
   private musicTimer: number | null = null;
   private musicSwitchTimer: number | null = null;
   private musicBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private masterBus: GainNode | null = null;
+  /** Extra ramp applied on top of the music bus while switching tracks. */
+  private musicTrackGain: GainNode | null = null;
+  private musicPaused = false;
   private stepIndex = 0;
+  private listenersInstalled = false;
 
   // Cached noise buffers to avoid allocating large AudioBuffers on mobile during bursts
   private smallExplosionBuffer: AudioBuffer | null = null;
@@ -64,43 +90,135 @@ class SoundEngine {
   private snareBuffer: AudioBuffer | null = null;
   private lastSfxTime: Record<string, number> = {};
 
+  /**
+   * Applies volume / mute settings immediately. This is the single place where
+   * settings reach the audio graph: music and SFX have separate buses that are
+   * both routed through a master bus, so nothing plays outside these controls.
+   */
   public configure(settings: GameSettings): void {
+    const hadSettings = this.settings !== null;
     this.settings = settings;
     this.ensureContext();
     if (!this.ctx) return;
+    this.applyVolumes();
+
     if (!settings.musicEnabled) {
+      // Keep the mode so the track resumes at the same place when re-enabled.
       this.stopMusicLoop();
-      this.fadeMusicBus(0, 0.2);
-    } else if (this.musicMode !== 'none' && this.musicTimer === null) {
+      this.applyMusicLevel();
+      return;
+    }
+
+    if (this.musicMode !== 'none' && !this.musicPaused && this.musicTimer === null) {
+      if (this.musicSwitchTimer !== null) {
+        window.clearTimeout(this.musicSwitchTimer);
+        this.musicSwitchTimer = null;
+      }
       this.startMusicLoop(this.musicMode);
-      this.fadeMusicBus(1, 0.3);
+    }
+    this.applyMusicLevel();
+    void hadSettings;
+  }
+
+  /** Call from any user gesture so mobile browsers allow audio to start. */
+  public unlock(): void {
+    this.ensureContext();
+    if (!this.listenersInstalled) {
+      this.installUnlockListeners();
     }
   }
 
-  public unlock(): void {
-    this.ensureContext();
+  /** Silences music while the game is paused (state is kept, so resume is instant). */
+  public setMusicPaused(paused: boolean): void {
+    this.musicPaused = paused;
+    this.applyMusicLevel();
+  }
+
+  public getMusicMode(): MusicMode {
+    return this.musicMode;
+  }
+
+  public getVolumeSnapshot(): { master: number; music: number; sfx: number } {
+    return {
+      master: this.masterBus?.gain.value ?? 0,
+      music: (this.musicBus?.gain.value ?? 0) * MUSIC_BUS_MAX,
+      sfx: this.sfxBus?.gain.value ?? 0
+    };
+  }
+
+  private installUnlockListeners(): void {
+    if (typeof window === 'undefined') return;
+    this.listenersInstalled = true;
+    const resume = () => {
+      if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.settings?.musicEnabled && this.musicMode !== 'none' && this.musicTimer === null) {
+        this.startMusicLoop(this.musicMode);
+      }
+    };
+    for (const evt of ['pointerdown', 'touchstart', 'keydown'] as const) {
+      window.addEventListener(evt, resume, { passive: true });
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') resume();
+    });
   }
 
   private ensureContext(): AudioContext | null {
     if (!this.settings) return null;
-    if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
+    if (!this.ctx) {
+      const Ctor = resolveAudioContextCtor();
+      if (Ctor) {
+        try {
+          this.ctx = new Ctor();
+        } catch {
+          this.ctx = null;
+        }
+      }
+      if (this.ctx) {
+        // Mobile browsers start the context suspended until a user gesture.
+        const ctx = this.ctx;
+        const unlock = () => {
+          if (ctx.state !== 'running') ctx.resume().catch(() => {});
+        };
+        unlock();
+        this.installUnlockListeners();
       }
     }
-    if (this.ctx && !this.musicBus) {
-      // Dedicated music bus so tracks can fade in and out without clicks.
+    if (this.ctx && !this.masterBus) {
+      // master -> destination. Music and SFX both pass through it, so the device
+      // volume stays in control (we never set AudioContext volume or gain > 1).
+      this.masterBus = this.ctx.createGain();
+      this.masterBus.gain.value = 1;
+      this.masterBus.connect(this.ctx.destination);
+
       this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = 1;
-      this.musicBus.connect(this.ctx.destination);
+      this.musicBus.gain.value = 0.0001;
+      this.musicBus.connect(this.masterBus);
+
+      this.sfxBus = this.ctx.createGain();
+      this.sfxBus.gain.value = 0;
+      this.sfxBus.connect(this.masterBus);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private applyVolumes(): void {
+    const ctx = this.ctx;
+    const settings = this.settings;
+    if (!ctx || !settings || !this.sfxBus || !this.masterBus) return;
+    const now = ctx.currentTime;
+    const master = settings.musicEnabled || settings.sfxEnabled ? clamp01(settings.masterVolume) : 0;
+    this.masterBus.gain.cancelScheduledValues(now);
+    this.masterBus.gain.setTargetAtTime(master, now, FADE_STEP_SEC);
+
+    const sfx = settings.sfxEnabled ? clamp01(settings.sfxVolume) : 0;
+    this.sfxBus.gain.cancelScheduledValues(now);
+    this.sfxBus.gain.setTargetAtTime(sfx, now, FADE_STEP_SEC);
   }
 
   private getRunningContext(): AudioContext | null {
@@ -151,28 +269,62 @@ class SoundEngine {
     return buffer;
   }
 
+  /**
+   * Per-shot SFX multiplier. The bus already applies master x sfx volume and
+   * mute, so this only returns 1 (audible) or 0 (skip synthesis entirely).
+   */
   private getSfxGain(): number {
     if (!this.settings || !this.settings.sfxEnabled) return 0;
-    return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.sfxVolume));
+    if (this.settings.masterVolume <= 0.001 || this.settings.sfxVolume <= 0.001) return 0;
+    return 1;
   }
 
+  /** Music note multiplier. The music bus applies master x music volume. */
   private getMusicGain(): number {
     if (!this.settings || !this.settings.musicEnabled) return 0;
-    return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.musicVolume));
+    if (this.settings.masterVolume <= 0.001 || this.settings.musicVolume <= 0.001) return 0;
+    return MUSIC_BUS_MAX;
+  }
+
+  /** Current AudioContext state, used by the settings screen audio self-test. */
+  public getContextState(): 'uninitialized' | AudioContextState {
+    return this.ctx ? this.ctx.state : 'uninitialized';
+  }
+
+  private getSfxOutput(): AudioNode | null {
+    if (!this.ctx) return null;
+    return this.sfxBus ?? this.ctx.destination;
+  }
+
+  private getMusicOutput(): AudioNode | null {
+    if (!this.ctx) return null;
+    return this.musicTrackGain ?? this.musicBus ?? this.ctx.destination;
+  }
+
+  /**
+   * Music level = slider x MUSIC_BUS_MAX when music is on and the game is not
+   * paused, otherwise 0. Scheduled with linear ramps because a gain parameter
+   * keeps its last scheduled value until a ramp actually runs; an exponential
+   * ramp to a near-zero target could otherwise stick at silence.
+   */
+  private applyMusicLevel(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus || !this.settings) return;
+    const on = this.settings.musicEnabled && !this.musicPaused && this.musicMode !== 'none';
+    const level = on ? clamp01(this.settings.musicVolume) * MUSIC_BUS_MAX : 0;
+    this.musicBus.gain.setTargetAtTime(level, ctx.currentTime, 0.08);
   }
 
   private fadeMusicBus(target: number, durationSec: number): void {
     const ctx = this.ctx;
-    if (!ctx || !this.musicBus) return;
-    const now = ctx.currentTime;
-    const from = Math.max(0.0001, this.musicBus.gain.value);
-    this.musicBus.gain.cancelScheduledValues(now);
-    this.musicBus.gain.setValueAtTime(from, now);
-    this.musicBus.gain.exponentialRampToValueAtTime(Math.max(0.0001, target), now + durationSec);
+    if (!ctx || !this.musicBus || !this.settings) return;
+    const level = target * clamp01(this.settings.musicVolume) * MUSIC_BUS_MAX;
+    void durationSec;
+    this.musicBus.gain.setTargetAtTime(Math.max(0, level), ctx.currentTime, 0.08);
   }
 
   public setMusicMode(mode: MusicMode): void {
-    if (this.musicMode === mode && this.musicTimer !== null) return;
+    if (this.musicMode === mode && (this.musicTimer !== null || mode === 'none')) return;
     this.musicMode = mode;
     this.stepIndex = 0;
 
@@ -180,20 +332,29 @@ class SoundEngine {
       window.clearTimeout(this.musicSwitchTimer);
       this.musicSwitchTimer = null;
     }
+    this.cancelTrackGain();
 
-    // Fade the old track down, then start the new one and fade back in.
-    this.fadeMusicBus(0, 0.18);
+    // One track at a time: stop the old loop before any new loop can start.
     this.stopMusicLoop();
+    this.fadeMusicBus(0, 0.18);
 
     if (mode === 'none' || !this.settings?.musicEnabled) return;
 
     this.musicSwitchTimer = window.setTimeout(() => {
       this.musicSwitchTimer = null;
-      if (this.musicMode !== mode || !this.settings?.musicEnabled) return;
+      if (this.musicMode !== mode) return;
+      if (this.musicTimer !== null) return;
       this.startMusicLoop(mode);
-      this.fadeMusicBus(1, 0.35);
+      this.applyMusicLevel();
       if (mode === 'boss') this.playBossIntro();
     }, 190);
+  }
+
+  private cancelTrackGain(): void {
+    if (this.musicTrackGain) {
+      this.musicTrackGain.disconnect();
+      this.musicTrackGain = null;
+    }
   }
 
   private playMusicVoice(
@@ -213,7 +374,11 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
     osc.connect(gain);
-    gain.connect(this.musicBus ?? ctx.destination);
+    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + durSec + 0.01);
   }
@@ -228,7 +393,11 @@ class SoundEngine {
     gain.gain.setValueAtTime(gainPeak, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
     osc.connect(gain);
-    gain.connect(this.musicBus ?? ctx.destination);
+    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.1);
   }
@@ -245,15 +414,25 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.musicBus ?? ctx.destination);
+    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
     src.start(now);
   }
 
   private startMusicLoop(mode: MusicMode): void {
+    if (this.musicTimer !== null) return;
     const intervalMs = mode === 'boss' ? 132 : mode === 'combat' ? 165 : 230;
     const durSec = (intervalMs / 1000) * 0.92;
 
     this.musicTimer = window.setInterval(() => {
+      if (this.musicMode !== mode) {
+        this.stopMusicLoop();
+        return;
+      }
       const vol = this.getMusicGain();
       if (vol <= 0.001) return;
       const ctx = this.getRunningContext();
@@ -326,7 +505,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.085);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.09);
   }
@@ -347,7 +526,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.125);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.13);
   }
@@ -366,7 +545,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol * 0.12, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.26);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.27);
   }
@@ -395,7 +574,7 @@ class SoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     noise.start();
   }
 
@@ -415,7 +594,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.16);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.17);
   }
@@ -436,7 +615,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(vol * 0.09, t);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getSfxOutput() ?? ctx.destination);
       osc.start(t);
       osc.stop(t + 0.12);
     });
@@ -458,7 +637,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.24);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.25);
   }
@@ -480,7 +659,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(vol * 0.12, start + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
       osc.connect(gain);
-      gain.connect(this.musicBus ?? ctx.destination);
+      gain.connect(this.getMusicOutput() ?? ctx.destination);
       osc.start(start);
       osc.stop(start + 0.36);
     });
@@ -500,7 +679,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol * 0.035, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.1);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.11);
   }
@@ -519,7 +698,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol * 0.16, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.24);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.25);
   }
@@ -540,7 +719,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(vol * 0.05, start);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getSfxOutput() ?? ctx.destination);
       osc.start(start);
       osc.stop(start + 0.23);
     });
@@ -561,7 +740,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(vol * 0.09, start);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getSfxOutput() ?? ctx.destination);
       osc.start(start);
       osc.stop(start + 0.23);
     });
@@ -586,7 +765,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.21);
   }
@@ -610,7 +789,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 2.1);
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     noise.start(now);
 
     const sub = ctx.createOscillator();
@@ -621,7 +800,7 @@ class SoundEngine {
     subGain.gain.setValueAtTime(vol * 0.4, now);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.7);
     sub.connect(subGain);
-    subGain.connect(ctx.destination);
+    subGain.connect(this.getSfxOutput() ?? ctx.destination);
     sub.start(now);
     sub.stop(now + 1.8);
 
@@ -633,7 +812,7 @@ class SoundEngine {
     blastGain.gain.setValueAtTime(vol * 0.14, now);
     blastGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
     blast.connect(blastGain);
-    blastGain.connect(ctx.destination);
+    blastGain.connect(this.getSfxOutput() ?? ctx.destination);
     blast.start(now);
     blast.stop(now + 0.75);
   }
@@ -653,10 +832,64 @@ class SoundEngine {
       gain.gain.setValueAtTime(vol * 0.06, start);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getSfxOutput() ?? ctx.destination);
       osc.start(start);
       osc.stop(start + 0.15);
     });
+  }
+
+  /** Cinematic stinger for Adventure sector clear / campaign victory. */
+  public playFanfare(victory = false): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+    const out = this.getSfxOutput();
+    if (!out) return;
+    const notes = victory
+      ? [392, 523.25, 659.25, 783.99, 1046.5, 1318.51]
+      : [392, 493.88, 587.33, 783.99];
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * (victory ? 0.16 : 0.1);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(vol * 0.07, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + (victory ? 0.55 : 0.3));
+      osc.connect(gain);
+      gain.connect(out);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(start);
+      osc.stop(start + (victory ? 0.6 : 0.32));
+    });
+  }
+
+  /** Low warning tone for the last seconds of a Time Attack run. */
+  public playTimerTick(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001 || !this.canPlayThrottled('timertick', 400)) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+    const out = this.getSfxOutput();
+    if (!out) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(vol * 0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.09);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start();
+    osc.stop(ctx.currentTime + 0.1);
   }
 
   public playClick(): void {
@@ -672,7 +905,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol * 0.06, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.045);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getSfxOutput() ?? ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.05);
   }
@@ -693,7 +926,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(vol * 0.1, start);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getSfxOutput() ?? ctx.destination);
       osc.start(start);
       osc.stop(start + 0.19);
     });

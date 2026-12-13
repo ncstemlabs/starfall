@@ -51,6 +51,8 @@ export class Turret implements Poolable {
   private burstGapMs = 0;
   private deployTimerMs = 0;
   private hitFlashMs = 0;
+  /** Turrets retreat after this long so a wave can always finish. */
+  private lifetimeMs = 0;
 
   // Laser turret state (laser beam is unshootable and deals heavy damage)
   private laserState: 'idle' | 'charging' | 'firing' = 'idle';
@@ -83,6 +85,7 @@ export class Turret implements Poolable {
     this.burstGapMs = 0;
     this.deployTimerMs = 280;
     this.hitFlashMs = 0;
+    this.lifetimeMs = 16000;
     this.laserState = 'idle';
     this.laserStateTimerMs = 0;
 
@@ -123,6 +126,12 @@ export class Turret implements Poolable {
       if (this.hitFlashMs <= 0) {
         this.sprite.clearTint();
       }
+    }
+
+    this.lifetimeMs -= dtMs;
+    if (this.lifetimeMs <= 0) {
+      this.deactivate();
+      return;
     }
 
     if (this.deployTimerMs > 0) {

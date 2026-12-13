@@ -1,7 +1,10 @@
 import {
   AbilityId,
+  AdventureState,
   ControlAction,
   DailyState,
+  GameMode,
+  ModeRecord,
   DEFAULT_KEY_BINDINGS,
   GameSettings,
   KeyBindings,
@@ -15,6 +18,7 @@ import {
 import { getLocalDateKey } from '../data/dailies';
 import { BOSSES } from '../data/bosses';
 import { ENEMY_LIST } from '../data/enemies';
+import { allEnemyVariants } from '../data/enemyVariants';
 import { PROJECTILES } from '../data/projectiles';
 import { SHIPS } from '../data/ships';
 
@@ -56,7 +60,11 @@ const ALL_ABILITY_IDS: AbilityId[] = [
 ];
 
 const ALL_PROJECTILE_IDS: ProjectileId[] = PROJECTILES.map((p) => p.id);
-const ENEMY_IDS = new Set(ENEMY_LIST.map((e) => e.id as string));
+const ENEMY_IDS = new Set([
+  ...ENEMY_LIST.map((e) => e.id as string),
+  ...allEnemyVariants().map((e) => e.codexId as string)
+]);
+const TURRET_IDS = new Set(['pulse', 'laser', 'spread', 'plasma']);
 const BOSS_IDS = new Set(BOSSES.map((b) => b.id as string));
 
 const CONTROL_ACTIONS: ControlAction[] = [
@@ -101,6 +109,22 @@ export function createDefaultSettings(): GameSettings {
     autoFire: true,
     pixelScaleMode: 'sharp'
   };
+}
+
+const ALL_MODES: GameMode[] = ['classic', 'timeAttack', 'bossRush', 'adventure', 'hardcore', 'training'];
+
+export function createDefaultAdventure(): AdventureState {
+  return { sector: 1, wave: 1, completed: false, totalDeaths: 0 };
+}
+
+function createEmptyRecord(): ModeRecord {
+  return { bestScore: 0, bestValue: 0, runs: 0, lastPlayedAt: 0 };
+}
+
+export function createDefaultModeRecords(): Record<GameMode, ModeRecord> {
+  const records = {} as Record<GameMode, ModeRecord>;
+  for (const mode of ALL_MODES) records[mode] = createEmptyRecord();
+  return records;
 }
 
 export function createDefaultStats(): PlayerStats {
@@ -151,10 +175,13 @@ export function createDefaultSave(): SaveDataV1 {
     selectedProjectileId: 'standard',
     discoveredEnemies: [],
     discoveredBosses: [],
+    discoveredTurrets: [],
     shipMastery: { vanguard: { xp: 0, claimed: [] } },
     unlockedTitles: [],
     selectedTitle: '',
     daily: createFreshDaily(),
+    adventure: createDefaultAdventure(),
+    modeRecords: createDefaultModeRecords(),
     stats: createDefaultStats(),
     unlockedAchievements: [],
     settings: createDefaultSettings()
@@ -263,6 +290,11 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
         new Set(obj.discoveredBosses.filter((b): b is string => typeof b === 'string' && BOSS_IDS.has(b)))
       )
     : [];
+  const discoveredTurrets = Array.isArray(obj.discoveredTurrets)
+    ? Array.from(
+        new Set(obj.discoveredTurrets.filter((t): t is string => typeof t === 'string' && TURRET_IDS.has(t)))
+      )
+    : [];
 
   const rawMastery = (obj.shipMastery && typeof obj.shipMastery === 'object'
     ? obj.shipMastery
@@ -349,6 +381,32 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     abilityUsage
   };
 
+  const rawAdventure = (obj.adventure && typeof obj.adventure === 'object'
+    ? obj.adventure
+    : {}) as Record<string, unknown>;
+  const adventure: AdventureState = {
+    sector: Math.min(5, Math.max(1, clampNonNegInt(rawAdventure.sector, 1))),
+    wave: Math.min(11, Math.max(1, clampNonNegInt(rawAdventure.wave, 1))),
+    completed: rawAdventure.completed === true,
+    totalDeaths: clampNonNegInt(rawAdventure.totalDeaths, 0)
+  };
+
+  const rawRecords = (obj.modeRecords && typeof obj.modeRecords === 'object'
+    ? obj.modeRecords
+    : {}) as Record<string, unknown>;
+  const modeRecords = createDefaultModeRecords();
+  for (const mode of ALL_MODES) {
+    const rec = (rawRecords[mode] && typeof rawRecords[mode] === 'object'
+      ? rawRecords[mode]
+      : {}) as Record<string, unknown>;
+    modeRecords[mode] = {
+      bestScore: clampNonNegInt(rec.bestScore, 0),
+      bestValue: clampNonNegInt(rec.bestValue, 0),
+      runs: clampNonNegInt(rec.runs, 0),
+      lastPlayedAt: clampNonNegInt(rec.lastPlayedAt, 0)
+    };
+  }
+
   const unlockedAchievements = Array.isArray(obj.unlockedAchievements)
     ? Array.from(new Set(obj.unlockedAchievements.filter((x): x is string => typeof x === 'string')))
     : [];
@@ -422,10 +480,13 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     selectedProjectileId,
     discoveredEnemies,
     discoveredBosses,
+    discoveredTurrets,
     shipMastery,
     unlockedTitles,
     selectedTitle,
     daily,
+    adventure,
+    modeRecords,
     stats,
     unlockedAchievements,
     settings

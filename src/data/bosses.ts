@@ -1,4 +1,4 @@
-import { BossConfig } from '../types/game';
+import { BossConfig, BossId } from '../types/game';
 
 export const BOSSES: BossConfig[] = [
   {
@@ -12,7 +12,8 @@ export const BOSSES: BossConfig[] = [
     dropCount: 3,
     primaryColor: '#f97316',
     accentColor: '#fde047',
-    coreColor: '#ef4444'
+    coreColor: '#ef4444',
+    patterns: ['fan', 'aimed', 'ring'], phases: 2, abilities: ['Fan volley', 'Heavy orb', 'Escort call'],
   },
   {
     id: 'devourer',
@@ -25,7 +26,8 @@ export const BOSSES: BossConfig[] = [
     dropCount: 4,
     primaryColor: '#a855f7',
     accentColor: '#f0abfc',
-    coreColor: '#ec4899'
+    coreColor: '#ec4899',
+    patterns: ['spiral', 'wall', 'aimed'], phases: 2, abilities: ['Spiral streams', 'Gap wall', 'Elite escorts'],
   },
   {
     id: 'eclipse',
@@ -38,7 +40,8 @@ export const BOSSES: BossConfig[] = [
     dropCount: 5,
     primaryColor: '#ef4444',
     accentColor: '#fbbf24',
-    coreColor: '#38bdf8'
+    coreColor: '#38bdf8',
+    patterns: ['wall', 'aimed', 'ring'], phases: 2, abilities: ['Bullet walls', 'Corona ring', 'Heavy volley'],
   },
   {
     id: 'voidWarden',
@@ -51,7 +54,8 @@ export const BOSSES: BossConfig[] = [
     dropCount: 6,
     primaryColor: '#3b82f6',
     accentColor: '#c4b5fd',
-    coreColor: '#22d3ee'
+    coreColor: '#22d3ee',
+    patterns: ['spiral', 'cross', 'ring'], phases: 2, abilities: ['Crossfire', 'Spiral spin', 'Ring burst'],
   },
   {
     id: 'starbreaker',
@@ -64,9 +68,89 @@ export const BOSSES: BossConfig[] = [
     dropCount: 8,
     primaryColor: '#ec4899',
     accentColor: '#fef08a',
-    coreColor: '#f43f5e'
+    coreColor: '#f43f5e',
+    patterns: ['ring', 'wall', 'spiral', 'burst', 'aimed'], phases: 2, abilities: ['Omega ring', 'Wall sweep', 'Burst volley'],
+  },
+  {
+    id: 'finalFrontier',
+    name: 'THE FINAL FRONTIER',
+    title: 'Guardian of the Frontier Line',
+    description:
+      'The first campaign wall. Wide fans, aimed heavy orbs and a ring burst when it is hurt.',
+    waveMilestone: 111,
+    baseHp: 2300,
+    coinReward: 700,
+    dropCount: 3,
+    primaryColor: '#38bdf8',
+    accentColor: '#e0f2fe',
+    coreColor: '#facc15',
+    patterns: ['fan', 'aimed', 'ring'], phases: 2, abilities: ['FRONTIER LOCKDOWN', 'Fan volley', 'Ring burst'],
+  },
+  {
+    id: 'starNebula',
+    name: 'THE STAR NEBULA',
+    title: 'Comet Caller',
+    description:
+      'Hurls comets across the arena and opens miniature black holes that drag you off course.',
+    waveMilestone: 112,
+    baseHp: 3900,
+    coinReward: 1150,
+    dropCount: 4,
+    primaryColor: '#a855f7',
+    accentColor: '#f0abfc',
+    coreColor: '#22d3ee',
+    patterns: ['comet', 'spiral', 'aimed'], phases: 2, abilities: ['NEBULA ECHO', 'Comet call', 'Mini black hole'],
+  },
+  {
+    id: 'voidRegent',
+    name: 'THE VOID REGENT',
+    title: 'Sovereign of the Empty Throne',
+    description:
+      'Teleports around the arena and fires streams of near-instant projectiles. Keep moving.',
+    waveMilestone: 113,
+    baseHp: 5600,
+    coinReward: 1650,
+    dropCount: 5,
+    primaryColor: '#3b82f6',
+    accentColor: '#c4b5fd',
+    coreColor: '#e879f9',
+    patterns: ['stream', 'cross', 'aimed'], phases: 2, abilities: ['PHASE RIFT', 'Teleport', 'Fast stream'],
+  },
+  {
+    id: 'alienKing',
+    name: 'THE ALIEN KING',
+    title: 'Crowned Hive Monarch',
+    description:
+      'Wears a crown of bone and summons small alien formations to fight beside it.',
+    waveMilestone: 114,
+    baseHp: 7600,
+    coinReward: 2250,
+    dropCount: 6,
+    primaryColor: '#22c55e',
+    accentColor: '#fef08a',
+    coreColor: '#a3e635',
+    patterns: ['fan', 'wall', 'aimed'], phases: 2, abilities: ['ROYAL GUARD', 'Alien squadrons', 'Crown fan'],
+  },
+  {
+    id: 'ancientOne',
+    name: 'THE ANCIENT ONE',
+    title: 'The Beginning and the End',
+    description:
+      'The oldest thing in the galaxy. It slows time, calls black holes and turns rapid-fire mid-fight.',
+    waveMilestone: 115,
+    baseHp: 13000,
+    coinReward: 6000,
+    dropCount: 10,
+    primaryColor: '#7c3aed',
+    accentColor: '#fde68a',
+    coreColor: '#2dd4bf',
+    patterns: ['ring', 'cross', 'burst', 'stream'], phases: 2, abilities: ['REALITY FRACTURE', 'Time dilation', 'Rapid fire', 'Formations'],
   }
 ];
+
+export function getBossById(id: BossId): BossConfig {
+  return BOSSES.find((b) => b.id === id) ?? BOSSES[0];
+}
 
 export function getBossForWave(wave: number): BossConfig {
   const exact = BOSSES.find((b) => b.waveMilestone === wave);
