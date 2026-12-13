@@ -39,18 +39,20 @@ function drawPixelGrid(
 ): void {
   if (scene.textures.exists(key)) return;
   const rows = grid.length;
-  const cols = grid[0]?.length ?? 1;
+  const cols = Math.max(1, ...grid.map((row) => row.length));
   const g = scene.make.graphics({ x: 0, y: 0 }, false);
 
   for (let y = 0; y < rows; y++) {
     const row = grid[y];
-    for (let x = 0; x < cols; x++) {
+    // Center shorter rows so asymmetrical grids keep a straight silhouette.
+    const offset = Math.floor((cols - row.length) / 2);
+    for (let x = 0; x < row.length; x++) {
       const ch = row[x];
       if (!ch || ch === '.') continue;
       const colorInt = palette[ch];
       if (colorInt === undefined) continue;
       g.fillStyle(colorInt, 1);
-      g.fillRect(x * pixelSize, y * pixelSize, pixelSize, pixelSize);
+      g.fillRect((offset + x) * pixelSize, y * pixelSize, pixelSize, pixelSize);
     }
   }
 
@@ -871,6 +873,29 @@ const ENEMY_GRIDS: Record<string, string[]> = {
 
 // Distinct 24x20 pixel-art sprites for every Boss milestone
 const BOSS_GRIDS: Record<string, string[]> = {
+  // Superboss: a wider (26 px), heavier siege hull than the regular 24 px bosses.
+  leviathan: [
+    'OOO..................OOO',
+    'OAAAO..OOOOOOOOOO..OAAAO',
+    'OAPPAOOHHHHHHHHHHOOAPPAO',
+    'OAPPPAHPPPPPPPPPPHAPPPAO',
+    'OAPPPPHPPDDDDDDDPHPPPPAO',
+    'OAPPPPHPDCCCCCCCCDPHPPPAO',
+    'OAPPPPHPDCCWWWWCCDPHPPPAO',
+    'OAPPPPHPDCCWWWWCCDPHPPPAO',
+    'OAPPPPHPDCCCCCCCCDPHPPPAO',
+    'OAPPPPHPPDDDDDDDPHPPPPAO',
+    'OAPPPAHPPPPPPPPPPHAPPPAO',
+    'OAPPAOOHHHHHHHHHHOOAPPAO',
+    'OAAAO..OOAPPPPPPAOO..OAAAO',
+    '.OO...OAPPAOOOOAPPAO...OO.',
+    '......OAAO.OAAO.OAAO......',
+    '.......OO...OO...OO.......',
+    '..........................',
+    '..........................',
+    '..........................',
+    '..........................'
+  ],
   harbinger: [
     '....OOO..........OOO....',
     '...OAAAO........OAAAO...',

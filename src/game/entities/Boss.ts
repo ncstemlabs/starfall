@@ -15,10 +15,11 @@ const BOSS_PATTERNS: Record<BossId, BossPattern[]> = {
   starNebula: ['ring', 'spiral', 'wall', 'fan'],
   voidRegent: ['burst', 'aimed', 'cross', 'ring', 'stream'],
   alienKing: ['fan', 'cross', 'wall', 'spiral'],
-  ancientOne: ['ring', 'spiral', 'wall', 'burst', 'cross', 'aimed']
+  ancientOne: ['ring', 'spiral', 'wall', 'burst', 'cross', 'aimed'],
+  leviathan: ['fan', 'wall', 'ring', 'spiral', 'burst', 'cross']
 };
 
-type MoveStyle = 'sine' | 'orbit' | 'figure8' | 'lissajous' | 'sweep';
+type MoveStyle = 'sine' | 'orbit' | 'figure8' | 'lissajous' | 'sweep' | 'strafe' | 'dash' | 'retreat';
 
 interface BossMovement {
   style: MoveStyle;
@@ -31,6 +32,35 @@ interface BossMovement {
   yAmp: number;
 }
 
+interface BossMoveProfile {
+  /** 0 = evasive and distant, 1 = aggressive and close. */
+  aggression: number;
+  /** Baseline movement speed multiplier. */
+  speed: number;
+  /** Movement patterns this boss rotates through. */
+  patterns: MoveStyle[];
+}
+
+const DEFAULT_MOVE_PROFILE: BossMoveProfile = {
+  aggression: 0.5,
+  speed: 1,
+  patterns: ['sine', 'strafe', 'orbit']
+};
+
+const BOSS_MOVE_PROFILES: Record<BossId, BossMoveProfile> = {
+  harbinger: { aggression: 0.35, speed: 1, patterns: ['sine', 'strafe', 'orbit'] },
+  devourer: { aggression: 0.55, speed: 0.95, patterns: ['lissajous', 'strafe', 'retreat', 'orbit'] },
+  eclipse: { aggression: 0.45, speed: 1.05, patterns: ['orbit', 'figure8', 'sine', 'dash'] },
+  voidWarden: { aggression: 0.6, speed: 1, patterns: ['figure8', 'dash', 'lissajous', 'retreat'] },
+  starbreaker: { aggression: 0.9, speed: 1.1, patterns: ['sweep', 'dash', 'strafe', 'figure8'] },
+  finalFrontier: { aggression: 0.5, speed: 1, patterns: ['sweep', 'strafe', 'figure8'] },
+  starNebula: { aggression: 0.2, speed: 1.25, patterns: ['lissajous', 'retreat', 'orbit', 'sine'] },
+  voidRegent: { aggression: 0.85, speed: 1.15, patterns: ['figure8', 'dash', 'sweep', 'strafe'] },
+  alienKing: { aggression: 0.55, speed: 1, patterns: ['sine', 'strafe', 'orbit', 'dash'] },
+  ancientOne: { aggression: 0.3, speed: 1.15, patterns: ['lissajous', 'retreat', 'figure8', 'orbit', 'dash'] },
+  leviathan: { aggression: 0.8, speed: 0.8, patterns: ['sweep', 'strafe', 'dash', 'retreat'] }
+};
+
 const BOSS_MOVEMENT: Record<BossId, BossMovement> = {
   harbinger: { style: 'sine', amp: 0.32, freq: 1.15, hover: 128, bob: 16, bobFreq: 2.1, yAmp: 0.03 },
   devourer: { style: 'lissajous', amp: 0.4, freq: 0.8, hover: 140, bob: 14, bobFreq: 1.6, yAmp: 0.1 },
@@ -41,11 +71,21 @@ const BOSS_MOVEMENT: Record<BossId, BossMovement> = {
   starNebula: { style: 'lissajous', amp: 0.4, freq: 0.85, hover: 136, bob: 18, bobFreq: 1.5, yAmp: 0.12 },
   voidRegent: { style: 'figure8', amp: 0.42, freq: 1.4, hover: 126, bob: 12, bobFreq: 2.4, yAmp: 0.14 },
   alienKing: { style: 'sine', amp: 0.3, freq: 1.15, hover: 132, bob: 20, bobFreq: 2.0, yAmp: 0.05 },
-  ancientOne: { style: 'lissajous', amp: 0.36, freq: 0.9, hover: 138, bob: 16, bobFreq: 1.4, yAmp: 0.16 }
+  ancientOne: { style: 'lissajous', amp: 0.36, freq: 0.9, hover: 138, bob: 16, bobFreq: 1.4, yAmp: 0.16 },
+  leviathan: { style: 'sweep', amp: 0.26, freq: 0.75, hover: 150, bob: 10, bobFreq: 1.2, yAmp: 0.06 }
 };
 
 /** Base tint applied per phase. Phase 1 uses no tint. */
-const PHASE_TINTS = [0xffffff, 0xffc4c4, 0xffe0b0, 0xe0b0ff, 0xb0f0ff, 0xfff0b0];
+const PHASE_TINTS = [
+  0xffffff,
+  0xffc4c4,
+  0xffe0b0,
+  0xe0b0ff,
+  0xb0f0ff,
+  0xfff0b0,
+  0xfda4af,
+  0xa7f3d0
+];
 
 export interface BossPhaseChange {
   phase: number;
@@ -56,7 +96,7 @@ export interface BossPhaseChange {
 export class Boss {
   public readonly sprite: Phaser.GameObjects.Sprite;
   public readonly config: BossConfig;
-  public readonly radius = 36;
+  public radius = 36;
 
   public hp: number;
   public maxHp: number;
@@ -90,6 +130,22 @@ export class Boss {
   private readonly reducedFlashing: boolean;
   private baseTint: number;
 
+  // Movement state. Every instance gets its own seed, so two bosses of the
+  // same type never trace the same line or switch patterns at the same time.
+  private readonly seed = Math.random() * 1000;
+  private readonly patternOffset = Phaser.Math.Between(0, 5);
+  private movePattern: MoveStyle;
+  private movePatternTimerMs = 4200;
+  private moveTargetX = 0;
+  private moveTargetY = 0;
+  private moveTargetPending = true;
+  private velX = 0;
+  private velY = 0;
+  private dashMs = 0;
+  private dashCooldownMs = 0;
+  private edgeMs = 0;
+  private stuckMs = 0;
+
   constructor(
     scene: Phaser.Scene,
     x: number,
@@ -113,7 +169,7 @@ export class Boss {
     this.hp = this.maxHp;
     this.maxShield = Math.max(0, Math.round(modifiers?.shield ?? 0));
     this.shield = this.maxShield;
-    this.maxPhases = Math.max(1, Math.min(5, modifiers?.phases ?? config.phases ?? 2));
+    this.maxPhases = Math.max(1, Math.min(8, modifiers?.phases ?? config.phases ?? 2));
     this.displayName = modifiers?.displayName ?? config.name;
     this.displayTitle = modifiers?.displayTitle ?? config.title;
     this.attackRateMult = modifiers?.attackRateMult ?? 1;
@@ -122,13 +178,24 @@ export class Boss {
     this.slowAura = modifiers?.slowAura ?? false;
     this.reducedFlashing = reducedFlashing;
     this.baseTint = PHASE_TINTS[0];
+    this.movePattern = this.initialMovePattern();
     this.sprite = scene.add.sprite(x, this.arrivalY, modifiers?.textureKey ?? `boss_${config.id}`).setDepth(9);
     this.sprite.setTint(this.baseTint);
+  }
+
+  private initialMovePattern(): MoveStyle {
+    const profile = BOSS_MOVE_PROFILES[this.config.id] ?? DEFAULT_MOVE_PROFILE;
+    return profile.patterns[this.patternOffset % profile.patterns.length] ?? 'sine';
   }
 
   /** Legacy flag used by older HUD code. */
   public get isFinalPhase(): boolean {
     return this.phase >= this.maxPhases;
+  }
+
+  /** Current movement pattern name, for HUD/debug. */
+  public get movementMode(): string {
+    return this.movePattern;
   }
 
   public get phaseTitle(): string {
@@ -181,11 +248,34 @@ export class Boss {
     this.baseTint = PHASE_TINTS[Math.min(PHASE_TINTS.length - 1, this.phase - 1)];
     this.sprite.setTint(this.baseTint);
     this.queuedPattern = null;
+    this.movePatternTimerMs = 0;
+    this.moveTargetPending = true;
+    this.dashCooldownMs = 0;
     this.onPhaseChange?.({
       phase: this.phase,
       maxPhases: this.maxPhases,
       title: this.phaseTitle
     });
+  }
+
+  /**
+   * Forces a phase. Used by phase-scripted encounters such as the Superboss.
+   * doubleHealth keeps the current health percentage instead of healing to full.
+   */
+  public setPhase(phase: number, opts?: { doubleHealth?: boolean }): void {
+    const next = Phaser.Math.Clamp(Math.round(phase), 1, this.maxPhases);
+    if (opts?.doubleHealth) {
+      this.maxHp = Math.max(1, Math.round(this.maxHp * 2));
+      this.hp = Math.min(this.maxHp, Math.max(1, Math.round(this.hp * 2)));
+    }
+    this.phase = next;
+    this.onPhaseEnter();
+  }
+
+  /** Raises or lowers the phase count. Existing phase is clamped. */
+  public setMaxPhases(n: number): void {
+    this.maxPhases = Phaser.Math.Clamp(Math.round(n), 1, 8);
+    if (this.phase > this.maxPhases) this.phase = this.maxPhases;
   }
 
   public flashHit(): void {
@@ -209,6 +299,178 @@ export class Boss {
   public blinkTo(x: number, y: number): void {
     this.sprite.setPosition(x, y);
     this.elapsedSec = 0;
+    this.velX = 0;
+    this.velY = 0;
+    this.moveTargetPending = true;
+  }
+
+  private chooseMovePattern(profile: BossMoveProfile): void {
+    const pool: MoveStyle[] =
+      this.phase >= 3 ? [...profile.patterns, 'dash', 'orbit'] : [...profile.patterns];
+    let next = pool[Phaser.Math.Between(0, pool.length - 1)];
+    if (pool.length > 1 && next === this.movePattern) {
+      next = pool[(pool.indexOf(next) + 1) % pool.length];
+    }
+    this.movePattern = next;
+    this.moveTargetPending = true;
+    this.movePatternTimerMs =
+      Phaser.Math.Between(3800, 6400) * (this.phase >= 3 ? 0.85 : 1);
+    this.dashMs = 0;
+  }
+
+  private pickMovementTarget(width: number, floorY: number, maxY: number): void {
+    const minX = 64;
+    const maxX = Math.max(minX + 20, width - 64);
+    const minY = Math.min(floorY, maxY);
+    for (let i = 0; i < 4; i++) {
+      const x = Phaser.Math.Between(minX, maxX);
+      const y = Phaser.Math.Between(minY, Math.max(minY + 10, maxY));
+      if (Math.hypot(x - this.sprite.x, y - this.sprite.y) > 80) {
+        this.moveTargetX = x;
+        this.moveTargetY = y;
+        return;
+      }
+    }
+    // Fallback: cross to the far side so the boss never idles in one spot.
+    this.moveTargetX = this.sprite.x < width * 0.5 ? maxX - 30 : minX + 30;
+    this.moveTargetY = Phaser.Math.Between(minY, Math.max(minY + 10, maxY));
+  }
+
+  /**
+   * Smooth, velocity-limited steering. Prevents corner camping and instant
+   * reversals, and keeps a small baseline drift so bosses never stall.
+   */
+  private updateMovement(
+    dtSec: number,
+    width: number,
+    floorY: number,
+    hoverY: number,
+    move: BossMovement,
+    profile: BossMoveProfile
+  ): void {
+    const maxY = Math.max(floorY + 24, this.sprite.scene.scale.height * 0.62);
+    const aggr = profile.aggression;
+
+    this.movePatternTimerMs -= dtSec * 1000;
+    if (this.movePatternTimerMs <= 0) this.chooseMovePattern(profile);
+    if (this.moveTargetPending) {
+      this.pickMovementTarget(width, floorY, maxY);
+      this.moveTargetPending = false;
+    }
+    if (this.dashCooldownMs > 0) this.dashCooldownMs = Math.max(0, this.dashCooldownMs - dtSec * 1000);
+    if (this.dashMs > 0) this.dashMs = Math.max(0, this.dashMs - dtSec * 1000);
+
+    const speedScale = profile.speed * (1 + (this.phase - 1) * 0.08) * (1 + aggr * 0.2);
+    const span = Math.max(70, width * move.amp * (0.9 + aggr * 0.25));
+    const centerX = width * 0.5;
+    const f = move.freq * (0.9 + (this.phase - 1) * 0.07) * profile.speed;
+    const t = this.elapsedSec + this.seed;
+    const lowBand = Math.min(maxY, floorY + (maxY - floorY) * (0.18 + (1 - aggr) * 0.22));
+
+    let targetX = centerX + Math.sin(t * f) * span;
+    let targetY = hoverY + Math.sin(t * move.bobFreq) * move.bob;
+    let dashActive = false;
+
+    switch (this.movePattern) {
+      case 'orbit':
+        targetX = centerX + Math.cos(t * f) * span;
+        targetY = hoverY + Math.sin(t * f) * (maxY - hoverY) * 0.8;
+        break;
+      case 'figure8':
+        targetX = centerX + Math.sin(t * f) * span;
+        targetY = hoverY + Math.sin(t * f * 2) * Math.min(move.yAmp * 2.4 + 0.05, 0.22) * (maxY - hoverY);
+        break;
+      case 'lissajous':
+        targetX = centerX + Math.sin(t * f) * span;
+        targetY = hoverY + Math.sin(t * f * 1.6 + 0.8) * Math.min(move.yAmp * 2.2 + 0.04, 0.2) * (maxY - hoverY);
+        break;
+      case 'sweep':
+        targetX = centerX + Math.sin(t * f * 0.55) * span;
+        targetY = hoverY + Math.abs(Math.sin(t * f * 0.8)) * Math.min(move.yAmp * 2.2 + 0.04, 0.16) * (maxY - hoverY);
+        break;
+      case 'strafe': {
+        targetX = this.moveTargetX;
+        targetY = lowBand + Math.sin(t * 1.7) * Math.min(move.bob, 26);
+        if (Math.hypot(targetX - this.sprite.x, targetY - this.sprite.y) < 46) {
+          this.pickMovementTarget(width, floorY, maxY);
+        }
+        break;
+      }
+      case 'dash': {
+        targetX = this.moveTargetX;
+        targetY = this.moveTargetY;
+        const dist = Math.hypot(targetX - this.sprite.x, targetY - this.sprite.y);
+        if (dist < 30) this.pickMovementTarget(width, floorY, maxY);
+        if (this.dashCooldownMs <= 0 && dist > 70) {
+          this.dashMs = 320;
+          this.dashCooldownMs = 2600;
+        }
+        dashActive = this.dashMs > 0;
+        break;
+      }
+      case 'retreat':
+        targetX = centerX + Math.sin(t * f * 0.5) * span * 0.35;
+        targetY = floorY + (maxY - floorY) * 0.1;
+        break;
+      case 'sine':
+      default:
+        targetX = centerX + Math.sin(t * f) * span;
+        targetY = hoverY + Math.sin(t * move.bobFreq) * move.bob;
+        break;
+    }
+
+    targetX = Phaser.Math.Clamp(targetX, 56, Math.max(57, width - 56));
+    targetY = Phaser.Math.Clamp(targetY, floorY, maxY);
+
+    const dx = targetX - this.sprite.x;
+    const dy = targetY - this.sprite.y;
+    const dist = Math.hypot(dx, dy);
+    const maxSpeed = (118 + aggr * 96) * speedScale * (dashActive ? 2.5 : 1);
+    const desiredSpeed = Math.min(maxSpeed, dist * 2.4 + (dashActive ? 190 : 26));
+    const targetVx = dist > 0.001 ? (dx / dist) * desiredSpeed : 0;
+    const targetVy = dist > 0.001 ? (dy / dist) * desiredSpeed : 0;
+    const accel = dashActive ? 9 : 3.2;
+    const blend = 1 - Math.exp(-accel * dtSec);
+    this.velX += (targetVx - this.velX) * blend;
+    this.velY += (targetVy - this.velY) * blend;
+
+    this.sprite.x += this.velX * dtSec;
+    this.sprite.y += this.velY * dtSec;
+
+    const rawX = this.sprite.x;
+    const rawY = this.sprite.y;
+    const clampedX = Phaser.Math.Clamp(rawX, 56, Math.max(57, width - 56));
+    const clampedY = Phaser.Math.Clamp(rawY, floorY, maxY);
+    const hitX = Math.abs(clampedX - rawX) > 0.01;
+    const hitY = Math.abs(clampedY - rawY) > 0.01;
+    const hitEdge = hitX || hitY;
+    this.sprite.x = clampedX;
+    this.sprite.y = clampedY;
+    if (hitEdge) {
+      this.edgeMs += dtSec * 1000;
+      // Bounce only the axis that reached the wall; the other keeps its motion.
+      if (hitX) this.velX *= -0.4;
+      if (hitY) this.velY *= -0.4;
+      if (this.edgeMs > 600) {
+        this.edgeMs = 0;
+        this.pickMovementTarget(width, floorY, maxY);
+        this.chooseMovePattern(profile);
+      }
+    } else {
+      this.edgeMs = 0;
+    }
+
+    // A boss must never stall. If it is not moving and has no errand, give it one.
+    if (Math.hypot(this.velX, this.velY) < 9) {
+      this.stuckMs += dtSec * 1000;
+      if (this.stuckMs > 900) {
+        this.stuckMs = 0;
+        this.pickMovementTarget(width, floorY, maxY);
+        this.velX += Phaser.Math.Between(-40, 40);
+      }
+    } else {
+      this.stuckMs = 0;
+    }
   }
 
   public update(
@@ -241,52 +503,28 @@ export class Boss {
     }
 
     const move = BOSS_MOVEMENT[this.config.id] ?? BOSS_MOVEMENT.harbinger;
-    const speedMul = 1 + (this.phase - 1) * 0.14;
+    const profile = BOSS_MOVE_PROFILES[this.config.id] ?? DEFAULT_MOVE_PROFILE;
     const arenaH = this.sprite.scene.scale.height;
-    const floorY = Math.max(215, Math.round(arenaH * 0.29));
-    const hoverY = Math.max(floorY, move.hover);
+    const floorY = Math.max(200, Math.round(arenaH * 0.27));
+    const hoverY = Phaser.Math.Clamp(move.hover, floorY, Math.max(floorY + 12, arenaH * 0.4));
+    const entranceSpeed = 145 * (1 + (this.phase - 1) * 0.14);
+
     if (this.sprite.y < hoverY) {
-      this.sprite.y = Math.min(hoverY, this.sprite.y + 145 * speedMul * dtSec);
-    } else {
+      this.sprite.y = Math.min(hoverY, this.sprite.y + entranceSpeed * dtSec);
+      // Slide toward the middle while entering, then hand over to the AI.
+      this.sprite.x += (boundsWidth * 0.5 - this.sprite.x) * Math.min(1, dtSec * 2.2);
+      this.entered = false;
+    } else if (!this.entered) {
       this.entered = true;
+      this.velX = 0;
+      this.velY = 0;
+      this.movePatternTimerMs = 900;
+      this.moveTargetPending = true;
     }
 
-    const span = Math.max(80, boundsWidth * move.amp);
-    const centerX = boundsWidth * 0.5;
-    const f = move.freq * speedMul;
-    const t = this.elapsedSec;
-    let targetX = centerX;
-    let targetY = hoverY + Math.sin(t * move.bobFreq) * move.bob;
-
-    switch (move.style) {
-      case 'orbit':
-        targetX = centerX + Math.cos(t * f) * span;
-        targetY = hoverY + Math.sin(t * f) * (arenaH * move.yAmp);
-        break;
-      case 'figure8':
-        targetX = centerX + Math.sin(t * f) * span;
-        targetY = hoverY + Math.sin(t * f * 2) * (arenaH * move.yAmp);
-        break;
-      case 'lissajous':
-        targetX = centerX + Math.sin(t * f) * span;
-        targetY = hoverY + Math.sin(t * f * 1.6 + 0.8) * (arenaH * move.yAmp);
-        break;
-      case 'sweep':
-        targetX = centerX + Math.sin(t * f * 0.55) * span;
-        targetY = hoverY + Math.abs(Math.sin(t * f * 0.8)) * (arenaH * move.yAmp);
-        break;
-      default:
-        targetX = centerX + Math.sin(t * f) * span;
-        break;
-    }
-
-    // Smooth the vertical offset so no boss snaps between lines.
     if (this.entered) {
-      this.sprite.y += (targetY - this.sprite.y) * Math.min(1, dtSec * 3.2);
+      this.updateMovement(dtSec, boundsWidth, floorY, hoverY, move, profile);
     }
-    this.sprite.x += (targetX - this.sprite.x) * Math.min(1, dtSec * 5.5);
-    this.sprite.x = Phaser.Math.Clamp(this.sprite.x, 56, boundsWidth - 56);
-    this.sprite.y = Phaser.Math.Clamp(this.sprite.y, floorY, arenaH * 0.62);
 
     const escorts = onSpawnEscort ?? this.onSpawnEscort;
     if (this.phase >= 2 && escorts) {

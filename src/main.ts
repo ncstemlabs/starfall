@@ -36,13 +36,23 @@ const game = new Phaser.Game(config);
 // Expose the running game so automated tests and the console can inspect scenes.
 (window as unknown as { game?: Phaser.Game }).game = game;
 
+/** Keeps the Phaser canvas matched to the DOM frame after any resize. */
+function resizeGame(): void {
+  const w = Math.max(240, Math.round(container?.clientWidth || window.innerWidth));
+  const h = Math.max(400, Math.round(container?.clientHeight || window.innerHeight));
+  if (w > 0 && h > 0 && (game.scale.width !== w || game.scale.height !== h)) {
+    game.scale.resize(w, h);
+  }
+}
+
 if (container && typeof ResizeObserver !== 'undefined') {
-  const ro = new ResizeObserver(() => {
-    const w = Math.max(240, Math.round(container.clientWidth));
-    const h = Math.max(400, Math.round(container.clientHeight));
-    if (w > 0 && h > 0 && (game.scale.width !== w || game.scale.height !== h)) {
-      game.scale.resize(w, h);
-    }
-  });
+  const ro = new ResizeObserver(resizeGame);
   ro.observe(container);
 }
+
+// Fullscreen and mobile browser chrome change the viewport without a DOM resize.
+window.addEventListener('resize', resizeGame);
+window.addEventListener('orientationchange', () => window.setTimeout(resizeGame, 120));
+document.addEventListener('fullscreenchange', () => window.setTimeout(resizeGame, 60));
+document.addEventListener('webkitfullscreenchange', () => window.setTimeout(resizeGame, 60));
+window.visualViewport?.addEventListener('resize', resizeGame);

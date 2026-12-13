@@ -41,6 +41,10 @@ export class Enemy implements Poolable {
   public maxShieldHp = 0;
   /** Support role handled by the scene (heal, EMP, hatch). */
   public support: 'repair' | 'disrupt' | 'summon' | null = null;
+  /** Boss token that summoned this minion (0 = normal wave spawn). */
+  public ownerToken = 0;
+  /** How many times this hull left the arena and looped back. Never a kill. */
+  public escapeCount = 0;
 
   private readonly shieldRing: Phaser.GameObjects.Ellipse;
   private readonly barBg: Phaser.GameObjects.Rectangle;
@@ -119,6 +123,8 @@ export class Enemy implements Poolable {
     this.summonRequested = false;
     this.chargeMs = 0;
     this.healFlashMs = 0;
+    this.ownerToken = 0;
+    this.escapeCount = 0;
     this.shieldRing.setSize(config.radius * 2.6, config.radius * 2.6);
     this.shieldRing.setStrokeStyle(2, this.variant >= 3 ? 0xfb7185 : 0x67e8f9, 0.9);
     this.shieldRing.setVisible(this.shieldHp > 0);
@@ -254,6 +260,7 @@ export class Enemy implements Poolable {
     }
 
     if (this.movementEnabled && this.sprite.y > boundsHeight + 28) {
+      this.escapeCount += 1;
       if (this.cruise) {
         // Cruise missiles loop: they flash off the stage and fly back in from
         // the sides. The hull keeps the damage it already took.

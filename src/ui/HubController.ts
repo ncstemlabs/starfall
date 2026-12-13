@@ -28,8 +28,18 @@ import {
 } from '../types/game';
 import { ABILITY_ICONS, UI_ICONS } from './icons';
 import { formatKeyLabel } from './keyLabels';
+import {
+  FULLSCREEN_ICONS,
+  isFullscreen,
+  isFullscreenSupported,
+  subscribeFullscreen,
+  toggleFullscreen
+} from './fullscreen';
+
+const HOME_ICON = `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1l7 6h-2v7h-4v-4H7v4H3V7H1z"/></svg>`;
 
 type HubTab =
+  | 'landing'
   | 'hangar'
   | 'modes'
   | 'prep'
@@ -44,24 +54,28 @@ type HubTab =
   | 'stats'
   | 'settings';
 
-const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar'>, string> = {
-  modes: 'SELECT MODE',
-  prep: 'MISSION BRIEFING',
-  garage: 'SHIP HANGAR',
-  bullets: 'BULLET SHOP',
+const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar' | 'landing'>, string> = {
+  modes: 'MODES',
+  prep: 'BRIEFING',
+  garage: 'HANGAR',
+  bullets: 'AMMO',
   upgrades: 'UPGRADES',
   abilities: 'POWER-UPS',
   cosmetics: 'PAINT BAY',
-  codex: 'ENEMY CODEX',
-  daily: 'DAILY CHALLENGE',
-  training: 'TRAINING MODE',
+  codex: 'CODEX',
+  daily: 'DAILY',
+  training: 'TRAINING',
   stats: 'RECORDS',
   settings: 'OPTIONS'
 };
 
 export class HubController {
   private root: HTMLDivElement | null = null;
-  private activeTab: HubTab = 'hangar';
+  private activeTab: HubTab = 'landing';
+  private lastViewKey = '';
+  private fullscreenUnsub: (() => void) | null = null;
+  /** True when the garage was opened from a briefing, so BACK returns there. */
+  private prepReturn = false;
   private previewShipId: string;
   private previewCosmeticId: string;
   private confirmReset = false;
@@ -139,6 +153,9 @@ export class HubController {
     this.root.className = 'hub-shell';
     layer.appendChild(this.root);
     this.render();
+    if (!this.fullscreenUnsub) {
+      this.fullscreenUnsub = subscribeFullscreen(() => this.syncFullscreenButtons());
+    }
 
     this.dailyTimer = window.setInterval(() => {
       if (saveManager.ensureDailyFresh()) {
@@ -165,6 +182,10 @@ export class HubController {
 
   public unmount(): void {
     this.clearRebind();
+    if (this.fullscreenUnsub) {
+      this.fullscreenUnsub();
+      this.fullscreenUnsub = null;
+    }
     if (this.dailyTimer !== null) {
       window.clearInterval(this.dailyTimer);
       this.dailyTimer = null;
@@ -225,27 +246,56 @@ export class HubController {
     const prevCompareTop = preserveScroll
       ? this.root.querySelector<HTMLElement>('.compare-panel')?.scrollTop ?? 0
       : 0;
+    const prevViewScrollTop = preserveScroll
+      ? (this.root.querySelector<HTMLElement>('.mode-prep') ??
+          this.root.querySelector<HTMLElement>('.mode-select'))?.scrollTop ?? 0
+      : 0;
 
     const state = saveManager.getState();
+    const viewKey = this.activeTab === 'prep' ? `prep:${this.activeModeId}` : this.activeTab;
+    const animate = viewKey !== this.lastViewKey;
+    this.lastViewKey = viewKey;
 
-    if (this.activeTab === 'hangar') {
-      this.root.innerHTML = this.renderArcadeMainMenu();
+    if (this.activeTab === 'landing') {
+      this.root.innerHTML = this.renderLanding();
+    } else if (this.activeTab === 'hangar') {
+      this.root.innerHTML = `<div class="hub-view">${this.renderArcadeMainMenu()}</div>`;
     } else {
       const title = SUBSCREEN_TITLES[this.activeTab];
+      const backToModes =
+        this.activeTab === 'prep' || (this.activeTab === 'training' && this.trainingFromModes);
+      const backLabel =
+        this.activeTab === 'garage' && this.prepReturn
+          ? 'BRIEF'
+          : backToModes
+          ? 'MODES'
+          : 'HUB';
       this.root.innerHTML = `
-        <header class="subscreen-header">
-          <button type="button" id="hub-back-btn" class="px-btn px-btn-back" aria-label="Back to Menu">
-            ${UI_ICONS.back}<span>MENU</span>
-          </button>
-          <h2 class="subscreen-title">${title}</h2>
-          <div class="coin-counter" aria-label="Coin balance">
-            ${UI_ICONS.coin}
-            <span>${state.coins.toLocaleString()}</span>
-          </div>
-        </header>
-        <main class="hub-body">${this.renderSection()}</main>
+        <div class="hub-view">
+          <header class="subscreen-header">
+            <button type="button" id="hub-back-btn" class="px-btn px-btn-back" aria-label="Back">
+              ${UI_ICONS.back}<span>${backLabel}</span>
+            </button>
+            <h2 class="subscreen-title">${title}</h2>
+            <div class="subscreen-tools">
+              <button type="button" id="hub-home-btn" class="px-btn px-btn-back px-btn-home" title="Main page" aria-label="Return to main page">${HOME_ICON}<span>MAIN</span></button>
+              <div class="coin-counter" aria-label="Coin balance">
+                ${UI_ICONS.coin}
+                <span>${state.coins.toLocaleString()}</span>
+              </div>
+            </div>
+          </header>
+          <main class="hub-body">${this.renderSection()}</main>
+        </div>
       `;
     }
+
+    if (animate) {
+      this.root.classList.remove('is-view-enter');
+      void this.root.offsetWidth;
+      this.root.classList.add('is-view-enter');
+    }
+    this.syncFullscreenButtons();
 
     this.bindChromeEvents();
     this.bindSectionEvents();
@@ -264,6 +314,11 @@ export class HubController {
       if (nextCompare && prevCompareTop > 0) {
         nextCompare.scrollTop = prevCompareTop;
       }
+      const nextView = this.root.querySelector<HTMLElement>('.mode-prep') ??
+        this.root.querySelector<HTMLElement>('.mode-select');
+      if (nextView && prevViewScrollTop > 0) {
+        nextView.scrollTop = prevViewScrollTop;
+      }
     }
   }
 
@@ -277,6 +332,7 @@ export class HubController {
           soundEngine.unlock();
           soundEngine.playClick();
           this.clearRebind();
+          this.prepReturn = this.activeTab === 'prep' && tab === 'garage';
           if (tab === 'training') {
             this.openTrainingTab();
             return;
@@ -294,7 +350,10 @@ export class HubController {
         soundEngine.playClick();
         this.clearRebind();
         this.confirmReset = false;
-        if (this.activeTab === 'prep') {
+        if (this.activeTab === 'garage' && this.prepReturn) {
+          this.prepReturn = false;
+          this.activeTab = 'prep';
+        } else if (this.activeTab === 'prep') {
           this.activeTab = 'modes';
         } else if (this.activeTab === 'training' && this.trainingFromModes) {
           this.trainingFromModes = false;
@@ -305,6 +364,47 @@ export class HubController {
         this.render(false);
       };
     }
+
+    const goMain = (): void => {
+      soundEngine.playClick();
+      this.clearRebind();
+      this.confirmReset = false;
+      this.activeTab = 'landing';
+      this.render(false);
+    };
+
+    const homeBtn = this.root.querySelector<HTMLButtonElement>('#hub-home-btn');
+    if (homeBtn) homeBtn.onclick = goMain;
+
+    const modesBtn = this.root.querySelector<HTMLButtonElement>('#hub-modes-btn');
+    if (modesBtn) {
+      modesBtn.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playClick();
+        this.openModeSelect();
+      };
+    }
+
+    const landingStart = this.root.querySelector<HTMLButtonElement>('#landing-start-btn');
+    if (landingStart) {
+      landingStart.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playPurchase();
+        this.openModeSelect();
+      };
+    }
+
+    const landingHub = this.root.querySelector<HTMLButtonElement>('#landing-hub-btn');
+    if (landingHub) {
+      landingHub.onclick = () => {
+        soundEngine.unlock();
+        soundEngine.playClick();
+        this.activeTab = 'hangar';
+        this.render(false);
+      };
+    }
+
+    this.bindFullscreenButtons();
 
     const launchBtn = this.root.querySelector<HTMLButtonElement>('#hub-launch-btn');
     if (launchBtn) {
@@ -341,6 +441,113 @@ export class HubController {
     }
   }
 
+  private bindFullscreenButtons(): void {
+    if (!this.root) return;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-fs-toggle]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        soundEngine.unlock();
+        if (!isFullscreenSupported()) return;
+        void toggleFullscreen()
+          .then(() => this.syncFullscreenButtons())
+          .catch(() => this.syncFullscreenButtons());
+      };
+    });
+  }
+
+  /** Keeps every fullscreen control in sync with the real browser state. */
+  private syncFullscreenButtons(): void {
+    if (!this.root) return;
+    const supported = isFullscreenSupported();
+    const active = isFullscreen();
+    this.root.querySelectorAll<HTMLButtonElement>('[data-fs-toggle]').forEach((btn) => {
+      const iconOnly = btn.dataset.fsIconOnly === 'true';
+      btn.classList.toggle('is-on', active);
+      btn.classList.toggle('is-unsupported', !supported);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute(
+        'aria-label',
+        supported ? (active ? 'Exit fullscreen' : 'Enter fullscreen') : 'Fullscreen is not supported on this device'
+      );
+      btn.title = supported
+        ? active
+          ? 'Exit fullscreen'
+          : 'Enter fullscreen'
+        : 'Fullscreen is not supported on this device';
+      btn.disabled = !supported;
+      btn.innerHTML = iconOnly
+        ? active
+          ? FULLSCREEN_ICONS.exit
+          : FULLSCREEN_ICONS.enter
+        : `${active ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${
+            supported
+              ? active
+                ? 'EXIT FULLSCREEN'
+                : 'ENTER FULLSCREEN'
+              : 'FULLSCREEN NOT SUPPORTED ON THIS DEVICE'
+          }</span>`;
+    });
+  }
+
+  /** Landing page: title, ship art and one obvious START action. */
+  private renderLanding(): string {
+    const state = saveManager.getState();
+    const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
+    const art = this.getShipPreviewDataUrl?.(state.selectedShipId, state.selectedCosmeticId) ?? null;
+    const adv = state.adventure;
+    const progress = adv.completed
+      ? 'CAMPAIGN COMPLETE'
+      : `SECTOR ${adv.sector}/5 • ${adv.wave > ADVENTURE_WAVES_PER_SECTOR ? 'BOSS' : `WAVE ${Math.min(adv.wave, ADVENTURE_WAVES_PER_SECTOR)}/${ADVENTURE_WAVES_PER_SECTOR}`}`;
+    const fsSupported = isFullscreenSupported();
+    const fsActive = isFullscreen();
+
+    return `
+      <section class="landing-screen">
+        <div class="landing-sky" aria-hidden="true"></div>
+        <header class="landing-top">
+          <span class="landing-build">NCSTEMLABS</span>
+          <button
+            type="button"
+            class="hud-icon-btn landing-fs ${fsActive ? 'is-on' : ''} ${fsSupported ? '' : 'is-unsupported'}"
+            data-fs-toggle="true"
+            data-fs-icon-only="true"
+            aria-pressed="${fsActive}"
+            aria-label="${fsSupported ? (fsActive ? 'Exit fullscreen' : 'Enter fullscreen') : 'Fullscreen is not supported on this device'}"
+            title="Fullscreen"
+            ${fsSupported ? '' : 'disabled'}
+          >${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}</button>
+        </header>
+
+        <div class="landing-hero">
+          <div class="landing-kicker">GALACTIC DEFENSE</div>
+          <h1 class="landing-title">STARFALL</h1>
+          <p class="landing-subtitle">DEFEND THE LAST FRONTIER.</p>
+          ${
+            art
+              ? `<div class="landing-ship" aria-label="${ship.name}"><img src="${art}" alt="${ship.name}" draggable="false" /><span class="landing-ship-ring"></span></div>`
+              : ''
+          }
+        </div>
+
+        <div class="landing-actions">
+          <button type="button" id="landing-start-btn" class="arcade-start-btn landing-start">
+            <span class="cursor-arrow">►</span>
+            <span>PRESS TO CONTINUE</span>
+          </button>
+          <p class="landing-hint">START opens mode select.</p>
+          <div class="landing-links">
+            <button type="button" id="landing-hub-btn" class="px-btn">ENTER HUB</button>
+          </div>
+        </div>
+
+        <footer class="landing-footer">
+          <span>HI-W${state.stats.highestWave}</span>
+          <span>${progress}</span>
+        </footer>
+      </section>
+    `;
+  }
+
   private renderArcadeMainMenu(): string {
     const state = saveManager.getState();
     const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
@@ -375,6 +582,7 @@ export class HubController {
               ${UI_ICONS.coin}
               <span>${state.coins.toLocaleString()}</span>
             </div>
+            <button type="button" class="hud-icon-btn" data-fs-toggle="true" data-fs-icon-only="true" aria-label="Toggle fullscreen" title="Fullscreen">${isFullscreen() ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}</button>
             <button type="button" id="menu-music-btn" class="hud-icon-btn ${state.settings.musicEnabled ? '' : 'is-muted'}" title="Toggle Music" aria-label="Toggle Music">
               ${state.settings.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff}
             </button>
@@ -383,6 +591,11 @@ export class HubController {
             </button>
           </div>
         </header>
+
+        <div class="hub-topnav">
+          <button type="button" id="hub-home-btn" class="hub-topnav-btn">${HOME_ICON}<span>MAIN PAGE</span></button>
+          <button type="button" id="hub-modes-btn" class="hub-topnav-btn">${UI_ICONS.menuShips}<span>MODE SELECT</span></button>
+        </div>
 
         <section class="arcade-title-hero">
           <h1 class="game-title">STARFALL</h1>
@@ -1135,6 +1348,8 @@ export class HubController {
 
   private renderSettings(): string {
     const set = saveManager.getState().settings;
+    const fsSupported = isFullscreenSupported();
+    const fsActive = isFullscreen();
     const actions: { action: ControlAction; label: string }[] = [
       { action: 'up', label: 'MOVE UP' },
       { action: 'down', label: 'MOVE DOWN' },
@@ -1163,6 +1378,29 @@ export class HubController {
 
     return `
       <section class="scroll-pane">
+        <div class="panel-card settings-card">
+          <h3>DISPLAY</h3>
+          <button
+            type="button"
+            id="fs-toggle"
+            class="toggle-btn fs-toggle-btn ${fsActive ? 'on' : ''} ${fsSupported ? '' : 'is-unsupported'}"
+            data-fs-toggle="true"
+            aria-pressed="${fsActive}"
+            ${fsSupported ? '' : 'disabled'}
+          >${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${
+            fsSupported
+              ? fsActive
+                ? 'EXIT FULLSCREEN'
+                : 'ENTER FULLSCREEN'
+              : 'FULLSCREEN NOT SUPPORTED ON THIS DEVICE'
+          }</span></button>
+          <p class="muted-text">${
+            fsSupported
+              ? 'Fullscreen hides the browser bars. The game keeps its 9:16 frame and resizes itself.'
+              : 'This browser blocks fullscreen. Use the browser menu, or add the game to your home screen.'
+          }</p>
+        </div>
+
         <div class="panel-card settings-card">
           <h3>AUDIO</h3>
           <label class="slider-row">
@@ -1498,18 +1736,20 @@ export class HubController {
     let body = '';
     if (mode.id === 'adventure') {
       const adv = state.adventure;
-      const startLabel = adv.completed ? 'REPLAY CAMPAIGN' : adv.sector > 1 || adv.wave > 1 ? 'CONTINUE CAMPAIGN' : 'BEGIN CAMPAIGN';
+      const startMeta = adv.completed
+        ? 'REPLAY THE CAMPAIGN FROM SECTOR 1'
+        : `CONTINUE FROM SECTOR ${adv.sector} • ${adv.wave > ADVENTURE_WAVES_PER_SECTOR ? 'BOSS FIGHT' : `WAVE ${adv.wave}/${ADVENTURE_WAVES_PER_SECTOR}`}`;
       body = `
         <article class="prep-card prep-card-wide">
           <h3>CAMPAIGN MAP</h3>
           ${this.renderCampaignMap()}
         </article>
         ${loadout}
-        <div class="prep-actions">
-          <button type="button" id="prep-start-btn" class="arcade-start-btn">
-            <span class="cursor-arrow">►</span><span>${startLabel}</span>
+        <div class="prep-actions prep-actions-sticky">
+          <button type="button" id="prep-start-btn" class="arcade-start-btn prep-start-adventure">
+            <span class="cursor-arrow">►</span><span>START ADVENTURE</span>
           </button>
-          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
+          <p class="prep-start-meta">${startMeta}</p>
         </div>`;
     } else if (mode.id === 'training') {
       body = `
@@ -1520,10 +1760,7 @@ export class HubController {
             <span class="cursor-arrow">►</span><span>OPEN TRAINING</span>
           </button>
         </article>
-        ${loadout}
-        <div class="prep-actions">
-          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
-        </div>`;
+        ${loadout}`;
     } else {
       const rec = state.modeRecords[mode.id];
       const extra =
@@ -1532,7 +1769,7 @@ export class HubController {
              <div class="prep-metric"><span>PERSONAL BEST</span><strong>${(rec?.bestScore ?? 0).toLocaleString()}</strong></div>`
           : mode.id === 'bossRush'
           ? `<div class="prep-metric"><span>MOST BOSSES CLEARED</span><strong>WAVE ${rec?.bestValue ?? 0}</strong></div>
-             <div class="prep-metric"><span>WAVE PACKS</span><strong>1 / 2 / 3 BOSSES</strong></div>`
+             <div class="prep-metric"><span>WAVE PACKS</span><strong>1 / 2 / 3 / 4 BOSSES</strong></div>`
           : mode.id === 'hardcore'
           ? `<div class="prep-metric"><span>BEST WAVE</span><strong>${rec?.bestValue ?? 0}</strong></div>
              <div class="prep-metric"><span>REVIVES</span><strong>NONE</strong></div>
@@ -1555,10 +1792,7 @@ export class HubController {
             <span class="cursor-arrow">►</span><span>START ${mode.title}</span>
           </button>
         </article>
-        ${loadout}
-        <div class="prep-actions">
-          <button type="button" id="prep-change-mode" class="px-btn px-btn-back">CHANGE MODE</button>
-        </div>`;
+        ${loadout}`;
     }
 
     return `
@@ -1571,6 +1805,10 @@ export class HubController {
           </div>
           ${this.modePips(mode.difficulty)}
         </header>
+        <div class="prep-nav">
+          <button type="button" id="prep-hub-btn" class="prep-nav-btn">${HOME_ICON}<span>HUB</span></button>
+          <button type="button" id="prep-modes-btn" class="prep-nav-btn"><span>ALL MODES</span></button>
+        </div>
         <div class="prep-grid">${body}</div>
       </section>
     `;
@@ -1627,18 +1865,30 @@ export class HubController {
         if (!Number.isFinite(sector)) return;
         soundEngine.playClick();
         this.prepSector = sector;
-        this.render(false);
+        this.render();
       };
     });
 
-    const changeMode = this.root.querySelector<HTMLButtonElement>('#prep-change-mode');
-    if (changeMode) {
-      changeMode.onclick = () => {
+    const backToModes = (): void => {
+      soundEngine.playClick();
+      this.activeTab = 'modes';
+      this.render(false);
+    };
+
+    const prepModes = this.root.querySelector<HTMLButtonElement>('#prep-modes-btn');
+    if (prepModes) prepModes.onclick = backToModes;
+
+    const prepHub = this.root.querySelector<HTMLButtonElement>('#prep-hub-btn');
+    if (prepHub) {
+      prepHub.onclick = () => {
         soundEngine.playClick();
-        this.activeTab = 'modes';
+        this.activeTab = 'hangar';
         this.render(false);
       };
     }
+
+    const changeMode = this.root.querySelector<HTMLButtonElement>('#prep-change-mode');
+    if (changeMode) changeMode.onclick = backToModes;
 
     const trainingBtn = this.root.querySelector<HTMLButtonElement>('#prep-training-btn');
     if (trainingBtn) {

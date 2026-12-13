@@ -81,7 +81,8 @@ export type BossId =
   | 'starNebula'
   | 'voidRegent'
   | 'alienKing'
-  | 'ancientOne';
+  | 'ancientOne'
+  | 'leviathan';
 
 export type PowerUpType =
   | 'healthCell'

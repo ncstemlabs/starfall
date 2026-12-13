@@ -36,13 +36,18 @@ import {
   challengesAllowed,
   modeWaveRules
 } from './GameModes';
-import { BOSS_RUSH_BONUS_STATS, BOSS_RUSH_WAVE_HEAL, TIME_ATTACK_MS } from './modeConstants';
+import {
+  BOSS_RUSH_BONUS_STATS,
+  BOSS_RUSH_WAVE_HEAL,
+  HARDCORE_BOSS_HP_MULT,
+  TIME_ATTACK_MS
+} from './modeConstants';
 import { ENEMIES } from '../../data/enemies';
 import { ABILITY_ICONS, POWERUP_ICONS, UI_ICONS } from '../../ui/icons';
 import { BOSS_ABILITY_NAMES, BossAbilityId, ROMAN } from '../../data/bossKits';
 import { formatKeyLabel } from '../../ui/keyLabels';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
-import { Boss } from '../entities/Boss';
+import { Boss, BossPhaseChange } from '../entities/Boss';
 import { Enemy, EnemyShotRequest } from '../entities/Enemy';
 import { PlayerShip } from '../entities/PlayerShip';
 import { PowerUpDrop } from '../entities/PowerUpDrop';
@@ -53,6 +58,8 @@ import { AbilityController } from '../systems/AbilityController';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
 import { ObjectPool } from '../systems/ObjectPool';
 import { FormationKind, WaveManager } from '../systems/WaveManager';
+import { Announcer } from '../../ui/Announcer';
+import { isSuperbossMilestone, SUPERBOSS } from '../../data/superboss';
 
 interface CoinPickup {
   sprite: Phaser.GameObjects.Sprite;
@@ -176,6 +183,22 @@ interface GravityWell {
   circle: Phaser.GameObjects.Arc;
 }
 
+/** One live boss in the encounter, with its own cooldowns and summon ownership. */
+interface BossRuntime {
+  boss: Boss;
+  /** Unique token. Minions and summoned bosses store it as their owner. */
+  token: number;
+  /** Token of the boss that summoned this one, or null for encounter bosses. */
+  ownerToken: number | null;
+  timerMs: number;
+  abilityStep: number;
+  superboss: boolean;
+  turretTimerMs: number;
+  summonTimerMs: number;
+  phase4Boost: boolean;
+  phase5Applied: boolean;
+}
+
 function pointToSegmentDist(
   px: number,
   py: number,
@@ -203,8 +226,6 @@ export class GameScene extends Phaser.Scene {
   private enemies!: ObjectPool<Enemy>;
   private turrets!: ObjectPool<Turret>;
   private bossSpecials!: BossSpecialSet;
-  private bossSpecialTimerMs = 0;
-  private bossAbilityStep = 0;
   private taKills: Record<string, number> = {};
   private taDamageDealt = 0;
   private taDamageReceived = 0;
@@ -224,6 +245,13 @@ export class GameScene extends Phaser.Scene {
   private particlesPool: ParticleItem[] = [];
 
   private boss: Boss | null = null;
+  private bossRuntimes: BossRuntime[] = [];
+  private bossTokenSeq = 1;
+  private taSpawnTimerMs = 0;
+  private taEscaped = 0;
+  private lastSuperWave = -1;
+  private announcer: Announcer | null = null;
+  private pendingAnnouncements: { title: string; body: string; accent: string; ttlMs: number }[] = [];
   private activePowerUps: ActivePowerUpState[] = [];
 
   // Player velocity (used by enemy aim prediction) and custom key bindings
@@ -306,6 +334,7 @@ export class GameScene extends Phaser.Scene {
   private runEnemiesDefeated = 0;
   private runBossesDefeated = 0;
   private runDurationMs = 0;
+  private creditedPlaytimeSec = 0;
   private reviveUsed = false;
   private isPaused = false;
   private isGameOver = false;
@@ -383,6 +412,7 @@ export class GameScene extends Phaser.Scene {
     this.runEnemiesDefeated = 0;
     this.runBossesDefeated = 0;
     this.runDurationMs = 0;
+    this.creditedPlaytimeSec = 0;
     this.runScore = 0;
     this.previousBestScore = state.modeRecords[this.mode]?.bestScore ?? 0;
     this.reviveUsed = false;
@@ -400,6 +430,12 @@ export class GameScene extends Phaser.Scene {
     this.justPressedKeys.clear();
     this.turretSpawnTimerMs = 4600;
     this.activePowerUps = [];
+    for (const rt of this.bossRuntimes) rt.boss.destroy();
+    this.bossRuntimes = [];
+    this.bossTokenSeq = 1;
+    this.taSpawnTimerMs = 0;
+    this.taEscaped = 0;
+    this.lastSuperWave = -1;
     this.boss = null;
     this.pointerActive = false;
     this.activePointerId = null;
@@ -438,7 +474,6 @@ export class GameScene extends Phaser.Scene {
     this.bossSpawnDelayMs = 0;
     this.bossWaveTotal = 1;
     this.adventureCleared = false;
-    this.bossAbilityStep = 0;
     this.taKills = {};
     this.taDamageDealt = 0;
     this.taDamageReceived = 0;
@@ -869,7 +904,7 @@ export class GameScene extends Phaser.Scene {
     return mult;
   }
 
-  private spawnBossEscort(x: number, y: number): void {
+  private spawnBossEscort(x: number, y: number, ownerToken = 0): void {
     if (this.enemies.getActiveItems().length >= 26) return;
     const cfg = ENEMIES.elite;
     const margin = cfg.radius + 16;
@@ -888,6 +923,7 @@ export class GameScene extends Phaser.Scene {
     );
     if (enemy) {
       enemy.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+      enemy.ownerToken = ownerToken;
       this.discoverEnemy(cfg.id);
     }
   }
@@ -943,6 +979,11 @@ export class GameScene extends Phaser.Scene {
       this.beginAdventureWave(waveNumber);
       return;
     }
+    if (this.mode === 'timeAttack') {
+      this.beginTimeAttackRun();
+      return;
+    }
+    const superWave = isSuperbossMilestone(this.mode, waveNumber);
     const bossWave =
       this.mode === 'bossRush' ? true : waveNumber > 0 && this.isModeBossWave(waveNumber);
     this.endChallenge(false);
@@ -950,7 +991,15 @@ export class GameScene extends Phaser.Scene {
       this.beginBossRushWave(waveNumber);
       return;
     }
-    this.waveMgr.startWave(waveNumber, modeWaveRules(this.mode, waveNumber, 1));
+    const rules = modeWaveRules(this.mode, waveNumber, 1);
+    if (superWave) {
+      // The milestone encounter owns the whole wave: no filler hulls, no queue.
+      rules.enemyCount = 0;
+      rules.noEscorts = true;
+      rules.suppressBossWave = true;
+    }
+    this.waveMgr.startWave(waveNumber, rules);
+    if (superWave) this.waveMgr.totalEnemiesToSpawn = 0;
     this.bg.setTheme(this.waveMgr.getSectorTheme());
     this.wavePulseTimerMs = 1400;
     this.trackDailyWave(waveNumber);
@@ -966,7 +1015,7 @@ export class GameScene extends Phaser.Scene {
 
     // Challenge events: 5% after wave 10 in Classic, 50% in Hardcore.
     const chance = challengeChance(this.mode);
-    if (challengesAllowed(this.mode, waveNumber, bossWave) && Math.random() < chance) {
+    if (challengesAllowed(this.mode, waveNumber, bossWave || superWave) && Math.random() < chance) {
       this.challengeOffer = Phaser.Utils.Array.GetRandom(CHALLENGE_KINDS) as ChallengeKind;
       this.challengeWarningMs = 10000;
       const info = CHALLENGE_INFO[this.challengeOffer];
@@ -977,13 +1026,28 @@ export class GameScene extends Phaser.Scene {
       this.challengeWarningMs = 0;
     }
 
-    if (bossWave) {
+    if (superWave) {
+      this.spawnSuperboss(waveNumber);
+    } else if (bossWave) {
       const bossCfg = getBossForWave(waveNumber);
-      this.boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing);
-      this.applyBossPhaseHook(this.boss);
-      this.bossSpecialTimerMs = 6200;
-      this.bossAbilityStep = 0;
+      const hardcore = this.mode === 'hardcore';
+      const boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing, {
+        // Hardcore bosses run the full five-phase kit and a much larger pool.
+        phases: hardcore ? 5 : undefined,
+        hpMult: hardcore ? HARDCORE_BOSS_HP_MULT : undefined,
+        shield: hardcore ? Math.round(bossCfg.baseHp * 0.35) : undefined,
+        attackRateMult: hardcore ? 0.78 : undefined,
+        bulletSpeedMult: hardcore ? 1.14 : undefined,
+        extraPatterns: hardcore ? ['cross', 'burst', 'stream'] : undefined
+      });
+      this.registerBoss(boss, { timerMs: 6200 });
       this.discoverBoss(bossCfg.id);
+      this.showChallengeBanner(
+        `BOSS • ${bossCfg.name}`,
+        `${bossCfg.title}. Break its phases.`,
+        3200,
+        bossCfg.accentColor
+      );
       soundEngine.setMusicMode('boss');
       soundEngine.playBossWarning();
       if (state.settings.shakeLevel !== 'off') {
@@ -992,6 +1056,43 @@ export class GameScene extends Phaser.Scene {
     } else {
       soundEngine.setMusicMode('combat');
     }
+  }
+
+  /** Wave 25/50/75/...: one Superboss with five scripted phases. */
+  private spawnSuperboss(wave: number): void {
+    // One Superboss per milestone, even if the wave start is re-entered.
+    if (this.lastSuperWave === wave) return;
+    this.lastSuperWave = wave;
+    const state = saveManager.getState();
+    // Always substantially above the regular boss that this milestone replaces.
+    // Classic and Hardcore use their own same-wave hulls as the baseline.
+    const cycle = Math.max(0, Math.floor(wave / 25) - 1);
+    const replaced = getBossForWave(wave);
+    const modeBaseHp = replaced.baseHp * (this.mode === 'hardcore' ? HARDCORE_BOSS_HP_MULT : 1);
+    const hpMult = Math.max(1, (modeBaseHp * 3) / SUPERBOSS.baseHp);
+    const boss = new Boss(this, this.scale.width * 0.5, SUPERBOSS, state.settings.reducedFlashing, {
+      hpMult,
+      shield: Math.round(SUPERBOSS.baseHp * 0.45 * hpMult),
+      attackRateMult: Math.max(0.78, 0.95 - cycle * 0.03),
+      bulletSpeedMult: 1.05 + cycle * 0.02,
+      phases: 5,
+      extraPatterns: ['cross', 'burst', 'spiral']
+    });
+    boss.radius = 58;
+    boss.sprite.setScale(1.7);
+    this.bossWaveTotal = 1;
+    this.registerBoss(boss, { superboss: true, timerMs: 5200 });
+    this.discoverBoss(SUPERBOSS.id);
+    soundEngine.setMusicMode('boss');
+    soundEngine.playBossWarning();
+    this.showChallengeBanner(
+      'SUPERBOSS • THE LEVIATHAN',
+      'Five phases. Kill it before it wakes its fleet.',
+      4000,
+      '#f0abfc'
+    );
+    this.flashScreen(0x0ea5e9, 420);
+    if (state.settings.shakeLevel !== 'off') this.cameras.main.shake(420, 0.007);
   }
 
   private triggerShockwave(x: number, y: number, colorHex: number): void {
@@ -1007,6 +1108,8 @@ export class GameScene extends Phaser.Scene {
 
   private maybeSpawnTurret(dtMs: number): void {
     if (this.mode === 'bossRush') return;
+    // Superboss waves own their turret deployment; no random filler turrets.
+    if (this.bossRuntimes.some((rt) => rt.superboss && rt.boss.active)) return;
     if (this.waveTransitionTimerMs > 0) return;
     const maxTurrets = this.waveMgr.currentWave >= 5 ? 3 : 2;
     const activeTurrets = this.turrets.getActiveItems();
@@ -1174,6 +1277,8 @@ export class GameScene extends Phaser.Scene {
     // Wave spawning & transition, or free-play spawning in training.
     if (this.mode === 'training') {
       this.updateTraining(dtMs);
+    } else if (this.mode === 'timeAttack') {
+      this.updateTimeAttackSpawns(dtMs);
     } else if (this.waveTransitionTimerMs > 0) {
       this.waveTransitionTimerMs -= dtMs;
       if (this.waveTransitionTimerMs <= 0) {
@@ -1298,17 +1403,17 @@ export class GameScene extends Phaser.Scene {
       );
     });
 
-    if (this.boss && this.boss.active) {
-      this.boss.update(
-        dtMs,
-        this.scale.width,
-        px,
-        py,
-        handleEnemyShot,
-        this.mode === 'bossRush' ? undefined : (sx, sy) => this.spawnBossEscort(sx, sy),
-        enemyTimeScale
-      );
+    // Every boss moves and attacks on its own clock. None of them share state.
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      const escorts =
+        this.mode === 'bossRush' || this.mode === 'adventure'
+          ? undefined
+          : (sx: number, sy: number) => this.spawnBossEscort(sx, sy, rt.token);
+      boss.update(dtMs, this.scale.width, px, py, handleEnemyShot, escorts, enemyTimeScale);
     }
+    this.syncPrimaryBoss();
     this.bossSpecials.update(dtMs, px, py, this.boss?.sprite.x ?? 0, this.boss?.sprite.y ?? 0);
     this.checkKamikazeCollisions();
     this.updateBossSpecialTimer(dtMs);
@@ -1366,9 +1471,11 @@ export class GameScene extends Phaser.Scene {
 
     // Wave clear check
     const activeEnemyCount = this.enemies.getActiveItems().length;
-    const bossAlive = Boolean(this.boss && this.boss.active);
+    // The wave only ends when every boss in the encounter is gone.
+    const bossAlive = this.activeBossCount() > 0;
     if (
       this.mode !== 'training' &&
+      this.mode !== 'timeAttack' &&
       this.waveTransitionTimerMs <= 0 &&
       this.bossQueue.length === 0 &&
       this.bossSpawnDelayMs <= 0 &&
@@ -1392,10 +1499,10 @@ export class GameScene extends Phaser.Scene {
         this.renderHud();
         return;
       }
-      if (this.mode === 'hardcore' || this.mode === 'timeAttack') {
+      if (this.mode === 'hardcore') {
         this.addScore(400 + this.waveMgr.currentWave * 80);
         this.grantCoins(30 + this.waveMgr.currentWave * 8);
-        if (this.mode === 'hardcore') this.saveProgressNow();
+        this.saveProgressNow();
         this.justPressedKeys.clear();
         this.renderHud();
         return;
@@ -1465,13 +1572,11 @@ export class GameScene extends Phaser.Scene {
         this.damageTurret(t, Math.round(beamDmg * this.bulletBusterMult));
       }
     });
-    if (
-      this.boss &&
-      this.boss.active &&
-      this.boss.sprite.y < py &&
-      Math.abs(this.boss.sprite.x - px) <= beamHalfWidth + this.boss.radius
-    ) {
-      this.damageBoss(beamDmg);
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (boss.active && boss.sprite.y < py && Math.abs(boss.sprite.x - px) <= beamHalfWidth + boss.radius) {
+        this.damageBoss(beamDmg, boss);
+      }
     }
 
   }
@@ -1704,8 +1809,8 @@ export class GameScene extends Phaser.Scene {
           this.damageTurret(t, 85);
         }
       });
-      if (this.boss && this.boss.active) {
-        this.damageBoss(140);
+      for (const rt of this.bossRuntimes) {
+        if (rt.boss.active) this.damageBoss(140, rt.boss);
       }
       this.triggerShockwave(px, py, 0xa855f7);
       this.spawnBurst(px, py, 0xa855f7, 24);
@@ -1812,6 +1917,7 @@ export class GameScene extends Phaser.Scene {
       });
       this.triggerShockwave(gx, gy, 0x818cf8);
       soundEngine.playBossWarning();
+      this.showChallengeBanner('GRAVITY WELL DEPLOYED', 'Hostiles are pulled in and damaged for 6 seconds.', 2200, '#818cf8');
     } else if (activated === 'shieldSurge') {
       this.player.shield = Math.min(
         this.player.maxShield,
@@ -1946,21 +2052,58 @@ export class GameScene extends Phaser.Scene {
   /** Schedules boss phase abilities for every mode. */
   private updateBossSpecialTimer(dtMs: number): void {
     this.releaseStaleGuards();
-    if (!this.boss || !this.boss.active) return;
-    if (this.bossSpecialTimerMs > 0) {
-      this.bossSpecialTimerMs -= dtMs;
-      return;
+    // Each boss keeps its own ability clock, phase and summons.
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+
+      if (rt.superboss && boss.phase >= 2) {
+        rt.turretTimerMs -= dtMs;
+        if (rt.turretTimerMs <= 0) {
+          // Phase III doubles the deployment rate.
+          rt.turretTimerMs = boss.phase >= 3 ? 5000 : 10000;
+          this.deploySuperTurret(rt);
+        }
+      }
+      if (rt.superboss && boss.phase >= 5) {
+        rt.summonTimerMs -= dtMs;
+        if (rt.summonTimerMs <= 0) {
+          rt.summonTimerMs = 18000;
+          this.summonBossForSuper(rt);
+        }
+      }
+
+      rt.timerMs -= dtMs;
+      if (rt.timerMs > 0) continue;
+      const abilities = boss.phaseAbilities.filter((id) => this.bossAbilityAllowed(id));
+      if (abilities.length === 0) {
+        rt.timerMs = 9000;
+        continue;
+      }
+      const ability = abilities[rt.abilityStep % abilities.length];
+      rt.abilityStep += 1;
+      rt.timerMs = Math.max(4200, 10800 - (boss.phase - 1) * 1400 - this.sector * 200);
+      this.castBossAbility(ability, boss, rt.token);
     }
-    const boss = this.boss;
-    const abilities = boss.phaseAbilities.filter((id) => this.bossAbilityAllowed(id));
-    if (abilities.length === 0) {
-      this.bossSpecialTimerMs = 9000;
-      return;
-    }
-    const ability = abilities[this.bossAbilityStep % abilities.length];
-    this.bossAbilityStep += 1;
-    this.bossSpecialTimerMs = Math.max(4600, 10800 - (boss.phase - 1) * 1400 - this.sector * 200);
-    this.castBossAbility(ability, boss);
+  }
+
+  /** Superboss turrets belong to it and die when it dies. */
+  private deploySuperTurret(runtime: BossRuntime): void {
+    const owned = this.turrets
+      .getActiveItems()
+      .filter((t) => t.ownerToken === runtime.token).length;
+    if (owned >= 8) return;
+    const pool: TurretTypeId[] = ['pulse', 'spread', 'laser', 'plasma'];
+    const kind = pool[Phaser.Math.Between(0, pool.length - 1)];
+    const turret = this.turrets.acquire(
+      Phaser.Math.Between(56, this.scale.width - 56),
+      Phaser.Math.Between(96, Math.round(this.scale.height * 0.36)),
+      kind,
+      this.waveMgr.getHpScale() * (runtime.boss.phase >= 3 ? 1.25 : 1)
+    );
+    if (turret) turret.ownerToken = runtime.token;
+    this.discoverTurret(kind);
+    this.spawnBurst(turret?.sprite.x ?? this.scale.width * 0.5, turret?.sprite.y ?? 120, 0xf0abfc, 12);
   }
 
   private bossAbilityAllowed(id: BossAbilityId): boolean {
@@ -1970,25 +2113,202 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  private applyBossPhaseHook(boss: Boss): void {
-    boss.onPhaseChange = (change) => {
-      const accent = boss.config.accentColor;
+  // ---------------------------------------------------------------------------
+  // BOSS ROSTER: simultaneous bosses, minion ownership and the Superboss
+  // ---------------------------------------------------------------------------
+
+  private registerBoss(
+    boss: Boss,
+    opts: { superboss?: boolean; ownerToken?: number | null; timerMs?: number } = {}
+  ): BossRuntime {
+    const runtime: BossRuntime = {
+      boss,
+      token: this.bossTokenSeq++,
+      ownerToken: opts.ownerToken ?? null,
+      timerMs: opts.timerMs ?? 6200,
+      abilityStep: 0,
+      superboss: Boolean(opts.superboss),
+      turretTimerMs: 3600,
+      summonTimerMs: 9000,
+      phase4Boost: false,
+      phase5Applied: false
+    };
+    boss.onPhaseChange = (change) => this.onBossPhase(runtime, change);
+    this.bossRuntimes.push(runtime);
+    this.syncPrimaryBoss();
+    return runtime;
+  }
+
+  private syncPrimaryBoss(): void {
+    this.boss = this.bossRuntimes.find((rt) => rt.boss.active)?.boss ?? null;
+  }
+
+  private activeBossCount(): number {
+    return this.bossRuntimes.reduce((n, rt) => n + (rt.boss.active ? 1 : 0), 0);
+  }
+
+  private removeBossRuntime(runtime: BossRuntime): void {
+    const idx = this.bossRuntimes.indexOf(runtime);
+    if (idx >= 0) this.bossRuntimes.splice(idx, 1);
+  }
+
+  private onBossPhase(runtime: BossRuntime, change: BossPhaseChange): void {
+    const boss = runtime.boss;
+    const accent = boss.config.accentColor;
+    this.lastHudBossKey = '';
+    runtime.timerMs = Math.min(runtime.timerMs, 1400);
+    soundEngine.playBossWarning();
+    if (saveManager.getState().settings.shakeLevel !== 'off') {
+      this.cameras.main.shake(220, 0.006);
+    }
+
+    // A visible ring and burst at the hull sells every phase change.
+    this.triggerShockwave(boss.sprite.x, boss.sprite.y, parseInt(accent.replace('#', ''), 16));
+    this.spawnBurst(boss.sprite.x, boss.sprite.y, parseInt(accent.replace('#', ''), 16), change.phase >= 4 ? 26 : 16);
+
+    if (!runtime.superboss) {
       this.showChallengeBanner(
         `${boss.displayName} — PHASE ${ROMAN[change.phase - 1] ?? change.phase}`,
         `${change.title}. Its attack pattern changes.`,
-        3200,
+        3000,
         accent
       );
-      this.lastHudBossKey = '';
-      this.bossSpecialTimerMs = Math.min(this.bossSpecialTimerMs, 1400);
-      soundEngine.playBossWarning();
-      if (saveManager.getState().settings.shakeLevel !== 'off') {
-        this.cameras.main.shake(220, 0.006);
+      return;
+    }
+
+    // Superboss milestones use five scripted phases.
+    if (change.phase === 2) {
+      runtime.turretTimerMs = 2200;
+      this.announcer?.push({ kicker: 'SUPERBOSS', title: 'PHASE II — TURRET DEPLOYMENT', body: 'Hostile turrets are deploying. Destroy them.', accent, ttlMs: 4000 });
+    } else if (change.phase === 3) {
+      runtime.turretTimerMs = 1000;
+      this.announcer?.push({ kicker: 'SUPERBOSS', title: 'PHASE III — TURRET OVERLOAD', body: 'Turret deployment rate is doubled.', accent, ttlMs: 4000 });
+    } else if (change.phase === 4) {
+      if (!runtime.phase4Boost) {
+        runtime.phase4Boost = true;
+        boss.attackRateMult *= 0.5;
       }
-    };
+      this.announcer?.push({ kicker: 'SUPERBOSS', title: 'PHASE IV — RAPID ASSAULT', body: 'Attack rate doubled. Read the gaps.', accent, ttlMs: 4000 });
+    } else if (change.phase >= 5) {
+      this.enterSuperFinalPhase(runtime);
+    }
   }
 
-  private castBossAbility(id: BossAbilityId, boss: Boss): void {
+  private enterSuperFinalPhase(runtime: BossRuntime): void {
+    if (runtime.phase5Applied) return;
+    runtime.phase5Applied = true;
+    const boss = runtime.boss;
+    const oldMax = boss.maxHp;
+    // The maximum doubles and the current hull gains the same amount, so the
+    // transition can never kill the boss or leave it in an exploit state.
+    boss.maxHp = oldMax * 2;
+    boss.hp = Math.min(boss.maxHp, boss.hp + oldMax);
+    boss.radius = 64;
+    boss.sprite.setScale(1.95);
+    boss.attackRateMult = Math.max(0.4, boss.attackRateMult);
+    boss.restoreShield(Math.round(boss.maxShield * 0.5));
+    this.triggerShockwave(boss.sprite.x, boss.sprite.y, 0xf0abfc);
+    this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xf0abfc, 48);
+    this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xffffff, 24);
+    this.announcer?.push({
+      kicker: 'FINAL PHASE',
+      title: 'PHASE V — FINAL ASCENSION',
+      body: 'Its hull doubles. It is waking other bosses.',
+      accent: '#f0abfc',
+      ttlMs: 4000
+    });
+    this.flashScreen(0xf0abfc, 260);
+    this.summonBossForSuper(runtime);
+    this.summonBossForSuper(runtime);
+  }
+
+  private summonBossForSuper(runtime: BossRuntime): void {
+    if (!runtime.boss.active) return;
+    const summoned = this.bossRuntimes.filter(
+      (rt) => rt.ownerToken === runtime.token && rt.boss.active
+    ).length;
+    if (summoned >= 2) return;
+    const cfg = getBossForWave(Math.max(10, Math.min(40, this.waveMgr.currentWave - 10)));
+    const x = Phaser.Math.Clamp(
+      runtime.boss.sprite.x + Phaser.Math.Between(-190, 190),
+      84,
+      this.scale.width - 84
+    );
+    const boss = new Boss(this, x, cfg, saveManager.getState().settings.reducedFlashing, {
+      hpMult: 0.5,
+      shield: 0,
+      phases: 2,
+      displayName: `SUMMONED ${cfg.name.replace(/^THE\s+/i, '').toUpperCase()}`,
+      attackRateMult: 1.05,
+      bulletSpeedMult: 1.05
+    });
+    boss.arrivalY = -90;
+    boss.sprite.setPosition(x, -90);
+    this.registerBoss(boss, { ownerToken: runtime.token, timerMs: 7000 });
+    this.discoverBoss(cfg.id);
+    this.announcer?.push({
+      kicker: 'SUPERBOSS',
+      title: 'BOSS SUMMONED',
+      body: `${boss.displayName} answers the Leviathan.`,
+      accent: '#f43f5e',
+      ttlMs: 3000
+    });
+    this.triggerShockwave(x, 140, 0xf43f5e);
+  }
+
+  /** Every token owned by this boss, including bosses it summoned (recursive). */
+  private bossHierarchyTokens(root: BossRuntime): Set<number> {
+    const tokens = new Set<number>([root.token]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const other of this.bossRuntimes) {
+        if (other.ownerToken !== null && tokens.has(other.ownerToken) && !tokens.has(other.token)) {
+          tokens.add(other.token);
+          changed = true;
+        }
+      }
+    }
+    return tokens;
+  }
+
+  /** Removes a boss, every boss it summoned, and every minion and turret it owns. */
+  private purgeBossHierarchy(root: BossRuntime): void {
+    const tokens = this.bossHierarchyTokens(root);
+    for (const rt of [...this.bossRuntimes]) {
+      if (!tokens.has(rt.token)) continue;
+      rt.boss.destroy();
+      this.removeBossRuntime(rt);
+    }
+    // Minions die with their owner. They never award coins, score or kills.
+    this.enemies.forEachActive((enemy) => {
+      if (enemy.ownerToken > 0 && tokens.has(enemy.ownerToken)) enemy.deactivate();
+    });
+    this.turrets.forEachActive((turret) => {
+      if (turret.ownerToken > 0 && tokens.has(turret.ownerToken)) turret.deactivate();
+    });
+    if (root.superboss) {
+      this.enemyBullets.forEachActive((bullet) => bullet.deactivate());
+      this.bossSpecials?.clear();
+      this.hazards?.clear();
+    }
+    this.syncPrimaryBoss();
+  }
+
+  private flashScreen(color: number, durationMs: number): void {
+    const flash = this.add
+      .rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, color, 0.35)
+      .setDepth(30);
+    this.tweens.add({
+      targets: flash,
+      alpha: 0,
+      duration: durationMs,
+      ease: 'Cubic.easeOut',
+      onComplete: () => flash.destroy()
+    });
+  }
+
+  private castBossAbility(id: BossAbilityId, boss: Boss, ownerToken = 0): void {
     const bx = boss.sprite.x;
     const by = boss.sprite.y;
     const px = this.player.sprite.x;
@@ -2011,7 +2331,7 @@ export class GameScene extends Phaser.Scene {
         let spawned = 0;
         for (let i = 0; i < 2; i++) {
           const angle = -Math.PI / 2 + (Math.PI * 2 * i) / 2;
-          if (this.spawnBossGuard(bx + Math.cos(angle) * 96, Phaser.Math.Clamp(by + Math.sin(angle) * 60, 90, this.scale.height * 0.5))) {
+          if (this.spawnBossGuard(bx + Math.cos(angle) * 96, Phaser.Math.Clamp(by + Math.sin(angle) * 60, 90, this.scale.height * 0.5), ownerToken)) {
             spawned += 1;
           }
         }
@@ -2025,12 +2345,12 @@ export class GameScene extends Phaser.Scene {
         this.bossSpecials.castFracture(accent, px, py, boss.phase >= 4 ? 4 : 3);
         break;
       case 'kamikaze':
-        for (let i = 0; i < 3; i++) this.spawnKamikaze();
+        for (let i = 0; i < 3; i++) this.spawnKamikaze(ownerToken);
         this.showChallengeBanner('KAMIKAZE CALL', 'Three suicide darts are closing on your hull.', 2200, '#ef4444');
         break;
       case 'escorts':
-        this.spawnBossEscort(bx - 70, by + 26);
-        this.spawnBossEscort(bx + 70, by + 26);
+        this.spawnBossEscort(bx - 70, by + 26, ownerToken);
+        this.spawnBossEscort(bx + 70, by + 26, ownerToken);
         break;
       case 'wall':
         boss.queuePattern('wall');
@@ -2049,7 +2369,8 @@ export class GameScene extends Phaser.Scene {
         if (this.mode === 'bossRush') break;
         const pool: TurretTypeId[] = ['pulse', 'laser', 'spread', 'plasma'];
         const kind = pool[Phaser.Math.Between(0, pool.length - 1)];
-        this.turrets.acquire(Phaser.Math.Between(60, this.scale.width - 60), Phaser.Math.Between(100, 180), kind, this.waveMgr.getHpScale());
+        const turret = this.turrets.acquire(Phaser.Math.Between(60, this.scale.width - 60), Phaser.Math.Between(100, 180), kind, this.waveMgr.getHpScale());
+        if (turret) turret.ownerToken = ownerToken;
         this.discoverTurret(kind);
         break;
       }
@@ -2068,7 +2389,9 @@ export class GameScene extends Phaser.Scene {
         boss.restoreShield(boss.maxShield * 0.22);
         break;
     }
-    if (id !== 'wall' && id !== 'rapid' && id !== 'barrier') {
+    // Keep the screen quiet in multi-boss fights: only one boss announces its
+    // abilities, so the stack never floods the player.
+    if (id !== 'wall' && id !== 'rapid' && id !== 'barrier' && this.activeBossCount() === 1) {
       this.showChallengeBanner(
         `${boss.displayName} • ${BOSS_ABILITY_NAMES[id].toUpperCase()}`,
         'Read the arena and move.',
@@ -2078,7 +2401,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private spawnKamikaze(): void {
+  private spawnKamikaze(ownerToken = 0): void {
     const cfg = this.waveMgr.configFor('kamikaze');
     const x = Phaser.Math.Between(cfg.radius + 20, this.scale.width - cfg.radius - 20);
     const enemy = this.enemies.acquire(
@@ -2092,7 +2415,10 @@ export class GameScene extends Phaser.Scene {
       true,
       true
     );
-    if (enemy) this.discoverEnemy(cfg.codexId ?? cfg.id);
+    if (enemy) {
+      enemy.ownerToken = ownerToken;
+      this.discoverEnemy(cfg.codexId ?? cfg.id);
+    }
   }
 
   /** Contact damage is applied once, then the Kamikaze is removed. */
@@ -2113,7 +2439,7 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private spawnBossGuard(x: number, y: number): boolean {
+  private spawnBossGuard(x: number, y: number, ownerToken = 0): boolean {
     if (this.enemies.getActiveItems().length >= 26) return false;
     const cfg = this.waveMgr.configFor('guard');
     const guard = this.enemies.acquire(
@@ -2127,6 +2453,7 @@ export class GameScene extends Phaser.Scene {
       true,
       true
     );
+    if (guard) guard.ownerToken = ownerToken;
     this.discoverEnemy(cfg.codexId ?? cfg.id);
     return Boolean(guard);
   }
@@ -2183,11 +2510,20 @@ export class GameScene extends Phaser.Scene {
       }
     });
     if (
-      this.boss &&
-      this.boss.active &&
-      Math.hypot(this.boss.sprite.x - x, this.boss.sprite.y - y) <= radius + this.boss.radius
+      this.bossRuntimes.some(
+        (rt) =>
+          rt.boss.active &&
+          Math.hypot(rt.boss.sprite.x - x, rt.boss.sprite.y - y) <= radius + rt.boss.radius
+      )
     ) {
-      this.damageBoss(Math.round(splashDmg * 0.8));
+      for (const rt of this.bossRuntimes) {
+        if (
+          rt.boss.active &&
+          Math.hypot(rt.boss.sprite.x - x, rt.boss.sprite.y - y) <= radius + rt.boss.radius
+        ) {
+          this.damageBoss(Math.round(splashDmg * 0.8), rt.boss);
+        }
+      }
     }
 
     const ring = this.add
@@ -2258,14 +2594,13 @@ export class GameScene extends Phaser.Scene {
       this.damageTurret(turret, Math.round(turret.maxHp * 0.7) + 90)
     );
     this.enemyBullets.forEachActive((b) => b.deactivate());
-    if (this.boss && this.boss.active) {
-      const nukeDamage = Math.min(
-        Math.max(1, this.boss.hp - 1),
-        Math.round(this.boss.maxHp * 0.3)
-      );
-      this.boss.hp = Math.max(1, this.boss.hp - nukeDamage);
-      this.boss.flashHit();
-      this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xfef08a, 30);
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      const nukeDamage = Math.min(Math.max(1, boss.hp - 1), Math.round(boss.maxHp * 0.3));
+      boss.hp = Math.max(1, boss.hp - nukeDamage);
+      boss.flashHit();
+      this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xfef08a, 30);
     }
 
     // 30 seconds of radioactive fallout. It never damages the player.
@@ -2323,15 +2658,14 @@ export class GameScene extends Phaser.Scene {
           this.damageTurret(turret, Math.round(turret.maxHp * 0.03) + 6);
         }
       });
-      if (
-        this.boss &&
-        this.boss.active &&
-        Math.hypot(this.boss.sprite.x - zone.x, this.boss.sprite.y - zone.y) <= zone.radius + 30
-      ) {
-        const radDmg = Math.round(this.boss.maxHp * 0.004) + 18;
-        this.boss.hp = Math.max(1, this.boss.hp - radDmg);
-        this.boss.flashHit();
-        this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xa3e635, 2);
+      for (const rt of this.bossRuntimes) {
+        const boss = rt.boss;
+        if (!boss.active) continue;
+        if (Math.hypot(boss.sprite.x - zone.x, boss.sprite.y - zone.y) > zone.radius + 30) continue;
+        const radDmg = Math.round(boss.maxHp * 0.004) + 18;
+        boss.hp = Math.max(1, boss.hp - radDmg);
+        boss.flashHit();
+        this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xa3e635, 2);
       }
     }
   }
@@ -2343,23 +2677,30 @@ export class GameScene extends Phaser.Scene {
       well.tickMs -= dtMs;
       const pulse = 1 + Math.sin(this.time.now / 180) * 0.12;
       well.circle.setScale(pulse);
-      well.circle.setAlpha(0.12 + Math.sin(this.time.now / 220) * 0.04);
+      well.circle.setAlpha(0.16 + Math.sin(this.time.now / 220) * 0.05);
 
       const dtSec = dtMs / 1000;
+      // The pull is stronger than every normal hull's speed so the well is
+      // visibly working in every mode (Hardcore included).
       this.enemies.forEachActive((enemy) => {
         const dx = well.x - enemy.sprite.x;
         const dy = well.y - enemy.sprite.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 4 && dist <= well.radius + enemy.radius) {
-          enemy.sprite.x += (dx / dist) * 120 * dtSec;
-          enemy.sprite.y += (dy / dist) * 120 * dtSec;
+        if (dist > 4 && dist <= well.radius * 1.25 + enemy.radius) {
+          const strength = 330 * (1 - Math.min(0.55, dist / (well.radius * 1.6)));
+          enemy.sprite.x += (dx / dist) * strength * dtSec;
+          enemy.sprite.y += (dy / dist) * strength * dtSec;
         }
       });
-      if (this.boss && this.boss.active) {
-        const dx = well.x - this.boss.sprite.x;
-        const dist = Math.hypot(dx, well.y - this.boss.sprite.y);
+      for (const rt of this.bossRuntimes) {
+        const boss = rt.boss;
+        if (!boss.active) continue;
+        const dx = well.x - boss.sprite.x;
+        const dy = well.y - boss.sprite.y;
+        const dist = Math.hypot(dx, dy);
         if (dist > 10 && dist <= well.radius + 60) {
-          this.boss.sprite.x += Math.sign(dx) * 18 * dtSec;
+          boss.sprite.x += (dx / dist) * 42 * dtSec;
+          boss.sprite.y += (dy / dist) * 24 * dtSec;
         }
       }
 
@@ -2367,20 +2708,20 @@ export class GameScene extends Phaser.Scene {
         well.tickMs = 400;
         this.enemies.forEachActive((enemy) => {
           if (Math.hypot(enemy.sprite.x - well.x, enemy.sprite.y - well.y) <= well.radius) {
-            this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.02) + 5);
+            this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.04) + 8);
           }
         });
         this.turrets.forEachActive((turret) => {
           if (Math.hypot(turret.sprite.x - well.x, turret.sprite.y - well.y) <= well.radius) {
-            this.damageTurret(turret, 10);
+            this.damageTurret(turret, 14);
           }
         });
-        if (
-          this.boss &&
-          this.boss.active &&
-          Math.hypot(this.boss.sprite.x - well.x, this.boss.sprite.y - well.y) <= well.radius + 40
-        ) {
-          this.damageBoss(14);
+        for (const rt of this.bossRuntimes) {
+          const boss = rt.boss;
+          if (!boss.active) continue;
+          if (Math.hypot(boss.sprite.x - well.x, boss.sprite.y - well.y) <= well.radius + 40) {
+            this.damageBoss(18, boss);
+          }
         }
       }
 
@@ -2488,16 +2829,20 @@ export class GameScene extends Phaser.Scene {
     this.enemyArmorMult = 1;
   }
 
+  /**
+   * All gameplay announcements go through one compact, dismissible stack.
+   * They never live longer than 4 seconds and never cover the boss bar.
+   */
   private showChallengeBanner(title: string, subtitle: string, durationMs: number, color: string): void {
-    const el = this.hudRoot?.querySelector<HTMLElement>('#challenge-banner');
-    if (!el) return;
-    el.style.setProperty('--challenge-color', color);
-    el.innerHTML = `<strong>${title}</strong><span>${subtitle}</span>`;
-    el.hidden = false;
-    el.classList.remove('is-visible');
-    void el.offsetWidth;
-    el.classList.add('is-visible');
-    this.challengeBannerMs = durationMs;
+    const ttlMs = Math.max(1600, Math.min(3800, durationMs));
+    if (!this.announcer) {
+      if (this.pendingAnnouncements.length < 4) {
+        this.pendingAnnouncements.push({ title, body: subtitle, accent: color, ttlMs });
+      }
+      return;
+    }
+    this.announcer.push({ title, body: subtitle, accent: color, ttlMs });
+    this.challengeBannerMs = 0;
   }
 
   private startTrainingArena(): void {
@@ -2544,12 +2889,13 @@ export class GameScene extends Phaser.Scene {
 
   private spawnTrainingBoss(): void {
     const bossCfg = getBossForWave(10);
-    this.boss = new Boss(
+    const boss = new Boss(
       this,
       this.scale.width * 0.5,
       bossCfg,
       saveManager.getState().settings.reducedFlashing
     );
+    this.registerBoss(boss, { timerMs: 6200 });
     this.trainingBossSpawned = true;
   }
 
@@ -2559,10 +2905,9 @@ export class GameScene extends Phaser.Scene {
     this.playerBullets.releaseAll();
     this.turrets.releaseAll();
     this.powerUps.releaseAll();
-    if (this.boss) {
-      this.boss.destroy();
-      this.boss = null;
-    }
+    for (const rt of [...this.bossRuntimes]) rt.boss.destroy();
+    this.bossRuntimes = [];
+    this.boss = null;
     this.falloutZones.forEach((z) => z.circle.destroy());
     this.falloutZones = [];
     this.falloutTimeMs = 0;
@@ -2861,18 +3206,20 @@ export class GameScene extends Phaser.Scene {
         });
       }
 
-      // 4. Player bullet vs Boss
-      if (!consumed && this.boss && this.boss.active) {
-        const dist = Math.hypot(
-          bullet.sprite.x - this.boss.sprite.x,
-          bullet.sprite.y - this.boss.sprite.y
-        );
-        if (dist <= bullet.radius + this.boss.radius) {
-          this.damageBoss(bullet.damage);
-          if (bullet.explosiveRadius > 0) {
-            this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
+      // 4. Player bullet vs every boss in the encounter
+      if (!consumed) {
+        for (const rt of this.bossRuntimes) {
+          const boss = rt.boss;
+          if (!boss.active) continue;
+          const dist = Math.hypot(bullet.sprite.x - boss.sprite.x, bullet.sprite.y - boss.sprite.y);
+          if (dist <= bullet.radius + boss.radius) {
+            this.damageBoss(bullet.damage, boss);
+            if (bullet.explosiveRadius > 0) {
+              this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
+            }
+            consumed = true;
+            break;
           }
-          consumed = true;
         }
       }
 
@@ -2905,9 +3252,7 @@ export class GameScene extends Phaser.Scene {
         this.damageEnemy(enemy, Math.max(6, Math.round(enemy.maxHp * 0.35) + this.player.baseDamage * 0.5));
         this.spawnBurst((enemy.sprite.x + px) * 0.5, (enemy.sprite.y + py) * 0.5, 0xffffff, 12);
         this.triggerShockwave((enemy.sprite.x + px) * 0.5, (enemy.sprite.y + py) * 0.5, 0xf87171);
-        if (this.isModeBossWave(this.waveMgr.currentWave) && this.boss && this.boss.active) {
-          this.damageBoss(this.player.baseDamage);
-        }
+        this.damageBoss(this.player.baseDamage);
         const state = saveManager.getState();
         if (state.settings.shakeLevel !== 'off') {
           this.cameras.main.shake(120, state.settings.shakeLevel === 'low' ? 0.004 : 0.009);
@@ -2916,15 +3261,17 @@ export class GameScene extends Phaser.Scene {
     });
 
     // Bosses also ram: contact costs the player and the boss a little hull.
-    if (this.boss && this.boss.active) {
-      const dist = Math.hypot(this.boss.sprite.x - px, this.boss.sprite.y - py);
-      if (dist <= this.boss.radius + this.player.radius * 0.9 && this.player.invulnTimerMs <= 0) {
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      const dist = Math.hypot(boss.sprite.x - px, boss.sprite.y - py);
+      if (dist <= boss.radius + this.player.radius * 0.9 && this.player.invulnTimerMs <= 0) {
         const bossRam = Math.max(8, Math.round(this.player.maxHp * 0.15));
         if (this.player.hp > bossRam + 2) {
           this.player.hp = Math.max(1, this.player.hp - bossRam);
         }
         this.player.invulnTimerMs = 650;
-        this.damageBoss(Math.round(this.player.baseDamage * 1.5));
+        this.damageBoss(Math.round(this.player.baseDamage * 1.5), boss);
       }
     }
 
@@ -3049,60 +3396,84 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private damageBoss(amount: number): void {
-    if (!this.boss || !this.boss.active) return;
+  private damageBoss(amount: number, target?: Boss): void {
+    const runtime =
+      this.bossRuntimes.find((rt) => rt.boss === target && rt.boss.active) ??
+      this.bossRuntimes.find((rt) => rt.boss.active);
+    if (!runtime) return;
+    const boss = runtime.boss;
     let mult = this.bossSpecials?.bossDamageMultiplier ?? 1;
     if (this.bossGuardsAlive > 0) mult *= 0.55;
-    const bossBefore = Math.max(0, this.boss.hp + this.boss.shield);
-    this.boss.applyDamage(amount * mult);
+    const bossBefore = Math.max(0, boss.hp + boss.shield);
+    boss.applyDamage(amount * mult);
     if (this.mode === 'timeAttack') {
-      this.taDamageDealt += Math.round(Math.max(0, bossBefore - Math.max(0, this.boss.hp + this.boss.shield)));
+      this.taDamageDealt += Math.round(Math.max(0, bossBefore - Math.max(0, boss.hp + boss.shield)));
     }
-    this.boss.flashHit();
+    boss.flashHit();
     soundEngine.playHit();
-    this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xf43f5e, 6);
+    this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xf43f5e, 6);
 
-    if (this.boss.hp <= 0) {
-      this.addScore(4000 + this.waveMgr.currentWave * 200);
-      const bx = this.boss.sprite.x;
-      const by = this.boss.sprite.y;
-      const reward = this.boss.config.coinReward;
-      const drops = this.boss.config.dropCount;
+    if (boss.hp <= 0) this.killBoss(runtime);
+  }
 
-      const bossId = this.boss.config.id;
-      const bossName = this.boss.displayName;
-      this.boss.destroy();
-      this.boss = null;
-      this.bossSpecials?.clear();
-      this.bossGuardsAlive = 0;
-      this.runBossesDefeated += 1;
-      if (this.mode === 'timeAttack') this.taKills[`BOSS • ${bossName}`] = 1;
+  /** One boss died. Clean its whole summon tree, then pay out once for this boss. */
+  private killBoss(runtime: BossRuntime): void {
+    const boss = runtime.boss;
+    if (!boss.active) return;
+    const bx = boss.sprite.x;
+    const by = boss.sprite.y;
+    const reward = boss.config.coinReward;
+    const drops = boss.config.dropCount;
+    const bossId = boss.config.id;
+    const bossName = boss.displayName;
+    const wasSuper = runtime.superboss;
 
-      const state = saveManager.getState();
-      if (this.mode !== 'training') {
-        state.stats.totalBossesDefeated += 1;
-        this.discoverBoss(bossId);
-        if (this.mode === 'classic' || this.mode === 'hardcore') this.trackDailyBoss();
-        this.addShipMasteryXp(80);
-        evaluateAchievements(state);
-        saveManager.persist(state);
+    this.addScore((wasSuper ? 16000 : 4000) + this.waveMgr.currentWave * 200);
+    // Removing the encounter tree first guarantees its minions stop firing and
+    // cannot award score after their owner is gone.
+    this.purgeBossHierarchy(runtime);
+    this.bossGuardsAlive = 0;
+    this.runBossesDefeated += 1;
+    if (this.mode === 'timeAttack') {
+      const key = `BOSS • ${bossName}`;
+      this.taKills[key] = (this.taKills[key] ?? 0) + 1;
+    }
+
+    const state = saveManager.getState();
+    if (this.mode !== 'training') {
+      state.stats.totalBossesDefeated += 1;
+      this.discoverBoss(bossId);
+      if (this.mode === 'classic' || this.mode === 'hardcore') this.trackDailyBoss();
+      this.addShipMasteryXp(80);
+      evaluateAchievements(state);
+      saveManager.persist(state);
+    }
+    if (this.activeBossCount() === 0) this.bossSpecials?.clear();
+
+    const settings = state.settings;
+    soundEngine.playExplosion(true);
+    if (settings.shakeLevel !== 'off') {
+      const strength = settings.shakeLevel === 'low' ? 0.006 : 0.012;
+      this.cameras.main.shake(wasSuper ? 520 : 380, wasSuper ? 0.014 : strength);
+    }
+    this.triggerShockwave(bx, by, wasSuper ? 0xf0abfc : 0xfacc15);
+    this.spawnBurst(bx, by, wasSuper ? 0xf0abfc : 0xfacc15, wasSuper ? 56 : 28);
+    if (this.mode !== 'training') {
+      this.spawnCoins(bx, by, reward * this.challengeRewardMult);
+      for (let i = 0; i < Math.min(8, drops); i++) {
+        this.rollPowerUpDrop(bx + (i - 3) * 18, by, 1.0);
       }
-
-      const settings = state.settings;
-      soundEngine.playExplosion(true);
-      if (settings.shakeLevel !== 'off') {
-        const strength = settings.shakeLevel === 'low' ? 0.006 : 0.012;
-        this.cameras.main.shake(380, strength);
-      }
-      this.triggerShockwave(bx, by, 0xfacc15);
-      this.spawnBurst(bx, by, 0xfacc15, 28);
-      if (this.mode !== 'training') {
-        this.spawnCoins(bx, by, reward * this.challengeRewardMult);
-        for (let i = 0; i < Math.min(6, drops); i++) {
-          this.rollPowerUpDrop(bx + (i - 2) * 20, by, 1.0);
-        }
-        this.saveProgressNow();
-      }
+      this.saveProgressNow();
+    }
+    if (wasSuper) {
+      this.flashScreen(0xf0abfc, 360);
+      this.announcer?.push({
+        kicker: 'MILESTONE CLEAR',
+        title: 'SUPERBOSS DESTROYED',
+        body: 'Its fleet is gone. The wave is secure.',
+        accent: '#f0abfc',
+        ttlMs: 3800
+      });
     }
   }
 
@@ -3171,10 +3542,14 @@ export class GameScene extends Phaser.Scene {
   private saveProgressNow(): void {
     if (this.mode === 'training') return;
     const state = saveManager.getState();
-    state.stats.totalPlaytimeSec += Math.floor(this.runDurationMs / 1000);
-    this.runDurationMs %= 1000;
-    if (this.waveMgr.currentWave > state.stats.highestWave) {
-      state.stats.highestWave = this.waveMgr.currentWave;
+    const elapsedSec = Math.floor(this.runDurationMs / 1000);
+    if (elapsedSec > this.creditedPlaytimeSec) {
+      state.stats.totalPlaytimeSec += elapsedSec - this.creditedPlaytimeSec;
+      this.creditedPlaytimeSec = elapsedSec;
+    }
+    const wave = this.mode === 'adventure' ? this.adventureWave : this.waveMgr.currentWave;
+    if ((this.mode === 'classic' || this.mode === 'hardcore') && wave > state.stats.highestWave) {
+      state.stats.highestWave = wave;
     }
     evaluateAchievements(state);
     saveManager.persist(state);
@@ -3324,6 +3699,9 @@ export class GameScene extends Phaser.Scene {
     `;
 
     layer.appendChild(this.hudRoot);
+    this.announcer = new Announcer(this.hudRoot);
+    for (const pending of this.pendingAnnouncements) this.announcer.push(pending);
+    this.pendingAnnouncements = [];
 
     if (this.mode === 'training') {
       this.showChallengeBanner(
@@ -3408,6 +3786,12 @@ export class GameScene extends Phaser.Scene {
         this.lastHudWave = -2;
         els.wave.textContent = '∞';
       }
+    } else if (this.mode === 'timeAttack') {
+      // Time Attack has no waves, so the badge shows an endless marker.
+      if (this.lastHudWave !== -3) {
+        this.lastHudWave = -3;
+        els.wave.textContent = '∞';
+      }
     } else {
       const shownWave = this.mode === 'adventure' ? this.adventureWave : wave;
       if (shownWave !== this.lastHudWave) {
@@ -3416,6 +3800,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     els.waveBadge.classList.toggle('is-pulse', this.wavePulseTimerMs > 0);
+    els.waveBadge.classList.toggle('is-time-attack', this.mode === 'timeAttack');
 
     // Time Attack shows a big countdown where the wave badge sits.
     if (els.countdownEl) {
@@ -3440,18 +3825,23 @@ export class GameScene extends Phaser.Scene {
       this.mode === 'adventure' ? this.adventureWave * 10 + this.sector : wave;
     if (announceKey !== this.lastAnnounceWave) {
       this.lastAnnounceWave = announceKey;
-      els.announce.textContent = this.waveAnnounceText();
-      els.announce.hidden = false;
-      els.announce.classList.remove('is-visible');
-      void els.announce.offsetWidth;
-      els.announce.classList.add('is-visible');
+      els.announce.hidden = true;
+      if (this.mode !== 'timeAttack') {
+        this.announcer?.push({
+          title: this.waveAnnounceText(),
+          accent: '#38bdf8',
+          ttlMs: 2000
+        });
+      }
     }
 
     this.renderEventChips();
 
     // Turrets count as hostiles: the wave cannot end until they are gone.
     const remaining = this.waveMgr.getRemainingCount(
-      this.enemies.getActiveItems().length + this.turrets.getActiveItems().length,
+      this.enemies.getActiveItems().length +
+        this.turrets.getActiveItems().length +
+        Math.max(0, this.activeBossCount() - 1),
       Boolean(this.boss && this.boss.active)
     );
     if (remaining !== this.lastHudRemaining) {
@@ -3506,9 +3896,7 @@ export class GameScene extends Phaser.Scene {
       if (els.bossExtra) {
         const parts: string[] = [];
         if (this.mode === 'bossRush') {
-          const left = 1 + this.bossQueue.length;
-          parts.push(`BOSS ${this.bossWaveTotal - this.bossQueue.length}/${this.bossWaveTotal}`);
-          if (left > 1) parts.push(`+${left - 1} QUEUED`);
+          parts.push(`BOSSES ${this.activeBossCount()}/${this.bossWaveTotal}`);
         }
         if (this.boss.maxShield > 0) {
           parts.push(`SHD ${Math.ceil(this.boss.shield)}/${this.boss.maxShield}`);
@@ -3621,8 +4009,7 @@ export class GameScene extends Phaser.Scene {
     if (this.mode === 'training') modeChip = 'TRAINING';
     else if (this.mode === 'timeAttack') modeChip = 'TIME ATTACK';
     else if (this.mode === 'bossRush') {
-      const left = (this.boss && this.boss.active ? 1 : 0) + this.bossQueue.length;
-      modeChip = `BOSSES LEFT: ${left}/${this.bossWaveTotal}`;
+      modeChip = `BOSSES LEFT: ${this.activeBossCount()}/${this.bossWaveTotal}`;
     } else if (this.mode === 'adventure') {
       modeChip = `SECTOR ${this.sector}/${5} • ${getSectorDef(this.sector).name}`;
     } else if (this.mode === 'hardcore') {
@@ -3997,7 +4384,9 @@ export class GameScene extends Phaser.Scene {
     this.hudEls = null;
     this.renderedModalMode = 'none';
     this.player?.destroy();
-    this.boss?.destroy();
+    for (const rt of this.bossRuntimes) rt.boss.destroy();
+    this.bossRuntimes = [];
+    this.boss = null;
     this.shockwaveRing?.destroy();
     this.shockwaveRing = null;
     this.playerLaserGfx?.destroy();
@@ -4020,6 +4409,9 @@ export class GameScene extends Phaser.Scene {
     this.enemies?.releaseAll();
     this.turrets?.releaseAll();
     this.powerUps?.releaseAll();
+    this.announcer?.clear();
+    this.announcer = null;
+    this.pendingAnnouncements = [];
     const layer = document.getElementById('ui-layer');
     if (layer) layer.innerHTML = '';
   }
@@ -4041,7 +4433,6 @@ export class GameScene extends Phaser.Scene {
     }
     this.incomingAdventure = null;
     this.adventureCleared = false;
-    this.bossAbilityStep = 0;
     this.taKills = {};
     this.taDamageDealt = 0;
     this.taDamageReceived = 0;
@@ -4120,10 +4511,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnAdventureBoss(): void {
-    if (this.boss) {
-      this.boss.destroy();
-      this.boss = null;
-    }
+    for (const rt of [...this.bossRuntimes]) rt.boss.destroy();
+    this.bossRuntimes = [];
+    this.boss = null;
     const def = getSectorDef(this.sector);
     const cfg = getBossForWave(10); // placeholder, replaced below
     const base = BOSSES.find((b) => b.id === def.bossId) ?? cfg;
@@ -4136,7 +4526,6 @@ export class GameScene extends Phaser.Scene {
       slowAura: isAncient,
       extraPatterns: def.index >= 3 ? ['cross', 'burst'] : ['fan']
     });
-    this.applyBossPhaseHook(boss);
     boss.onSpawnEscort = (x, y) => this.spawnSectorEscort(x, y, def.index);
     boss.onTeleport = (x, y) => {
       this.spawnBurst(x, y, 0x60a5fa, 14);
@@ -4150,9 +4539,8 @@ export class GameScene extends Phaser.Scene {
         '#a78bfa'
       );
     };
-    this.boss = boss;
+    this.registerBoss(boss, { timerMs: 6200 });
     this.bossWaveTotal = 1;
-    this.bossSpecialTimerMs = 6200;
     this.bossGuardsAlive = 0;
     this.bossSpecials.clear();
     this.discoverBoss(base.id);
@@ -4191,7 +4579,10 @@ export class GameScene extends Phaser.Scene {
         true,
         true
       );
-      if (enemy && ANCIENT_HULLS[id]) enemy.displayName = ANCIENT_HULLS[id]!.name;
+      if (enemy) {
+        enemy.ownerToken = this.bossRuntimes.find((rt) => rt.boss.active)?.token ?? 0;
+        if (ANCIENT_HULLS[id]) enemy.displayName = ANCIENT_HULLS[id]!.name;
+      }
       this.discoverEnemy(id);
     }
   }
@@ -4241,41 +4632,43 @@ export class GameScene extends Phaser.Scene {
   private beginBossRushWave(wave: number): void {
     this.endChallenge(false);
     this.waveMgr.startWave(wave, modeWaveRules('bossRush', wave, 1));
-    this.timeAttackRemainingMs = this.timeAttackRemainingMs; // untouched
     this.wavePulseTimerMs = 1400;
     this.lastAnnounceWave = -1;
-    const count = bossRushCount(wave);
-    this.bossWaveTotal = count;
+    this.bossWaveTotal = bossRushCount(wave);
     this.bossQueue = [];
-    for (let i = 1; i < count; i++) {
-      const next = bossRushBoss(wave, i);
-      this.bossQueue.push({ ...next, delayMs: 1700 });
-    }
     this.bossSpawnDelayMs = 0;
-    this.spawnRushBoss(0);
+    // Every boss enters the arena together. No queue means no window where
+    // killing one boss can complete the wave while another is still alive.
+    for (let i = 0; i < this.bossWaveTotal; i += 1) this.spawnRushBoss(i);
     soundEngine.setMusicMode('boss');
     soundEngine.playBossWarning();
+    this.showChallengeBanner(
+      `BOSS RUSH • ${this.bossWaveTotal} BOSS${this.bossWaveTotal > 1 ? 'ES' : ''}`,
+      'Every boss is active. Destroy them all.',
+      3200,
+      '#f43f5e'
+    );
     const state = saveManager.getState();
     if (state.settings.shakeLevel !== 'off') this.cameras.main.shake(260, 0.004);
   }
 
   private spawnRushBoss(index: number): void {
     const info = bossRushBoss(this.waveMgr.currentWave, index);
-    const boss = new Boss(this, this.scale.width * 0.5, info.cfg, saveManager.getState().settings.reducedFlashing, {
+    const total = this.bossWaveTotal;
+    const x =
+      total <= 1
+        ? this.scale.width * 0.5
+        : this.scale.width * (0.22 + (0.56 * index) / (total - 1));
+    const boss = new Boss(this, x, info.cfg, saveManager.getState().settings.reducedFlashing, {
       hpMult: info.hpMult,
       shield: Math.round(info.cfg.baseHp * info.shieldMult),
       attackRateMult: this.waveMgr.currentWave > 10 ? 0.85 : 1,
       bulletSpeedMult: this.waveMgr.currentWave > 10 ? 1.1 : 1
     });
-    boss.onPhaseChange = () => {
-      this.showChallengeBanner(`${boss.displayName} • ENRAGED`, 'Its attack rate doubles.', 2600, '#fb7185');
-      soundEngine.playBossWarning();
-    };
-    // Boss Rush is bosses-only: no escorts, no turrets, no normal hulls.
-    this.boss = boss;
-    this.applyBossPhaseHook(boss);
-    this.bossSpecialTimerMs = 5200;
-    this.bossAbilityStep = 0;
+    // Staggered entrance height, but every boss is active from frame one.
+    boss.arrivalY = -70 - index * 90;
+    boss.sprite.setPosition(x, boss.arrivalY);
+    this.registerBoss(boss, { timerMs: 5200 + index * 500 });
     this.discoverBoss(info.cfg.id);
   }
 
@@ -4293,6 +4686,80 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.timeAttackRemainingMs <= 0) {
       this.endTimeAttack();
+    }
+  }
+
+  /** Continuous spawning: no waves, no wave-clear screen, no wave numbers. */
+  private beginTimeAttackRun(): void {
+    this.waveMgr.startWave(1, modeWaveRules('timeAttack', 1, 1));
+    this.waveMgr.totalEnemiesToSpawn = 0;
+    this.waveMgr.waveClearTriggered = true;
+    this.bg.setTheme(this.waveMgr.getSectorTheme());
+    this.taSpawnTimerMs = 500;
+    this.lastAnnounceWave = -1;
+    soundEngine.setMusicMode('combat');
+    this.showChallengeBanner(
+      'TIME ATTACK • 3 MINUTES',
+      'Continuous hostiles. Bank the highest score.',
+      3200,
+      '#38bdf8'
+    );
+  }
+
+  private updateTimeAttackSpawns(dtMs: number): void {
+    const elapsed = TIME_ATTACK_MS - this.timeAttackRemainingMs;
+    const progress = Math.max(0, Math.min(1, elapsed / TIME_ATTACK_MS));
+    // Scaling rises smoothly; the wave counter is internal only.
+    const targetWave = 1 + Math.floor(progress * 49);
+    if (targetWave > this.waveMgr.currentWave) {
+      this.waveMgr.currentWave = targetWave;
+      // Time Attack has no displayed waves, but its difficulty must keep rising.
+      this.waveMgr.rules.scaleWave = targetWave;
+    }
+
+    // Escaped hulls loop back in and are never counted as kills or score.
+    this.enemies.forEachActive((enemy) => {
+      if (enemy.escapeCount > 0) {
+        this.taEscaped += enemy.escapeCount;
+        enemy.escapeCount = 0;
+      }
+    });
+
+    this.taSpawnTimerMs -= dtMs;
+    if (this.taSpawnTimerMs > 0) return;
+    const active = this.enemies.getActiveItems().length;
+    const cap = 6 + Math.floor(progress * 10);
+    if (active >= cap) {
+      this.taSpawnTimerMs = 300;
+      return;
+    }
+    this.taSpawnTimerMs = Math.max(320, 1250 - progress * 820);
+    this.spawnTimeAttackEnemy(progress);
+  }
+
+  private spawnTimeAttackEnemy(progress: number): void {
+    const early: EnemyTypeId[] = ['fighter', 'scout', 'weaver'];
+    const mid: EnemyTypeId[] = ['fighter', 'tank', 'sniper', 'swarm', 'bomber', 'skirmisher'];
+    const late: EnemyTypeId[] = ['elite', 'sentinel', 'kamikaze', 'bomber', 'weaver', 'sniper'];
+    const pool = progress < 0.34 ? early : progress < 0.68 ? mid : late;
+    const id = pool[Phaser.Math.Between(0, pool.length - 1)];
+    const cfg = this.waveMgr.configFor(id);
+    const x = Phaser.Math.Between(cfg.radius + 20, Math.max(cfg.radius + 30, this.scale.width - cfg.radius - 20));
+    const enemy = this.enemies.acquire(
+      x,
+      54,
+      cfg,
+      this.waveMgr.getHpScale(),
+      this.waveMgr.getSpeedScale(),
+      this.waveMgr.getFireIntervalScale(),
+      this.waveMgr.getProjectileSpeedScale(),
+      true,
+      true
+    );
+    if (enemy) {
+      enemy.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+      enemy.damage = Math.max(1, Math.round(enemy.damage * this.waveMgr.getDamageScale()));
+      this.discoverEnemy(cfg.codexId ?? cfg.id);
     }
   }
 
@@ -4401,15 +4868,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Per-frame mode logic: boss queues, sector boss summons, sector events. */
   private updateModeWaves(dtMs: number): void {
-    if (this.bossQueue.length > 0) {
-      const next = this.bossQueue[0];
-      next.delayMs -= dtMs;
-      if (next.delayMs <= 0) {
-        this.bossQueue.shift();
-        this.spawnRushBoss(this.bossWaveTotal - this.bossQueue.length - 1);
-      }
-    }
-
+    // Boss Rush spawns every boss at wave start, so there is no spawn queue.
     if (this.mode !== 'adventure') return;
     const haz = this.hazards;
     if (!haz) return;

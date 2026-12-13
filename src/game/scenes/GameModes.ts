@@ -56,7 +56,9 @@ export function modeWaveRules(mode: GameMode, wave: number, sector: number): Wav
 export function bossRushCount(wave: number): number {
   if (wave <= 5) return 1;
   if (wave <= 10) return 2;
-  return 3;
+  if (wave <= 15) return 3;
+  // Late waves can throw four bosses at once; every one is independently active.
+  return 4;
 }
 
 /** Which boss template a Boss Rush wave uses (rotates, with extra giants). */

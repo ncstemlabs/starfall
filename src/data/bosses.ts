@@ -1,4 +1,5 @@
 import { BossConfig, BossId } from '../types/game';
+import { SUPERBOSS } from './superboss';
 
 export const BOSSES: BossConfig[] = [
   {
@@ -145,7 +146,8 @@ export const BOSSES: BossConfig[] = [
     accentColor: '#fde68a',
     coreColor: '#2dd4bf',
     patterns: ['ring', 'cross', 'burst', 'stream'], phases: 5, abilities: ['REALITY FRACTURE', 'Time dilation', 'Rapid fire', 'Formations'],
-  }
+  },
+  SUPERBOSS
 ];
 
 export function getBossById(id: BossId): BossConfig {

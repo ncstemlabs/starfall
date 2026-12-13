@@ -30,6 +30,8 @@ export class Turret implements Poolable {
   private readonly laserGfx: Phaser.GameObjects.Graphics;
 
   public active = false;
+  /** Boss token that deployed this turret (0 = normal wave spawn). */
+  public ownerToken = 0;
   public kind: TurretTypeId = 'pulse';
   public hp = 70;
   public maxHp = 70;
@@ -299,6 +301,7 @@ export class Turret implements Poolable {
 
   public deactivate(): void {
     this.active = false;
+    this.ownerToken = 0;
     this.hitFlashMs = 0;
     this.burstRemaining = 0;
     this.laserState = 'idle';
