@@ -1,4 +1,4 @@
-import { BOSSES, getBossForWave } from '../../data/bosses';
+import { CLASSIC_BOSSES, getBossForWave } from '../../data/bosses';
 import { getSectorDef } from '../../data/adventure';
 import { BossConfig, GameMode } from '../../types/game';
 import type { WaveRules } from '../systems/WaveManager';
@@ -30,7 +30,8 @@ export function modeWaveRules(mode: GameMode, wave: number, sector: number): Wav
       };
     case 'adventure': {
       const sectorDef = getSectorDef(sector);
-      const global = (sector - 1) * 10 + Math.min(wave, 24);
+      // Cumulative scale keeps every new sector above the previous sector's end.
+      const global = Math.round(((sector - 1) * 24 + Math.min(wave, 24)) * 0.62);
       return {
         scaleWave: global,
         bossEvery: 999, // the adventure boss is spawned explicitly
@@ -63,8 +64,8 @@ export function bossRushBoss(
   wave: number,
   index: number
 ): { cfg: BossConfig; hpMult: number; shieldMult: number } {
-  const cycle = Math.floor((wave - 1) / BOSSES.length);
-  const cfg = BOSSES[(wave - 1 + index) % BOSSES.length];
+  const cycle = Math.floor((wave - 1) / CLASSIC_BOSSES.length);
+  const cfg = CLASSIC_BOSSES[(wave - 1 + index) % CLASSIC_BOSSES.length];
   const extra = cycle > 0 ? 1 + cycle * 0.65 : 1;
   return {
     cfg: { ...getBossForWave(10), ...cfg, waveMilestone: wave },

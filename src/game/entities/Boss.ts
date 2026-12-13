@@ -127,10 +127,6 @@ export class Boss {
   }
 
   /** Legacy flag used by older HUD code. */
-  public get phase2(): boolean {
-    return this.phase >= 2;
-  }
-
   public get isFinalPhase(): boolean {
     return this.phase >= this.maxPhases;
   }
@@ -247,8 +243,10 @@ export class Boss {
     const move = BOSS_MOVEMENT[this.config.id] ?? BOSS_MOVEMENT.harbinger;
     const speedMul = 1 + (this.phase - 1) * 0.14;
     const arenaH = this.sprite.scene.scale.height;
-    if (this.sprite.y < move.hover) {
-      this.sprite.y = Math.min(move.hover, this.sprite.y + 145 * speedMul * dtSec);
+    const floorY = Math.max(215, Math.round(arenaH * 0.29));
+    const hoverY = Math.max(floorY, move.hover);
+    if (this.sprite.y < hoverY) {
+      this.sprite.y = Math.min(hoverY, this.sprite.y + 145 * speedMul * dtSec);
     } else {
       this.entered = true;
     }
@@ -258,24 +256,24 @@ export class Boss {
     const f = move.freq * speedMul;
     const t = this.elapsedSec;
     let targetX = centerX;
-    let targetY = move.hover + Math.sin(t * move.bobFreq) * move.bob;
+    let targetY = hoverY + Math.sin(t * move.bobFreq) * move.bob;
 
     switch (move.style) {
       case 'orbit':
         targetX = centerX + Math.cos(t * f) * span;
-        targetY = move.hover + Math.sin(t * f) * (arenaH * move.yAmp);
+        targetY = hoverY + Math.sin(t * f) * (arenaH * move.yAmp);
         break;
       case 'figure8':
         targetX = centerX + Math.sin(t * f) * span;
-        targetY = move.hover + Math.sin(t * f * 2) * (arenaH * move.yAmp);
+        targetY = hoverY + Math.sin(t * f * 2) * (arenaH * move.yAmp);
         break;
       case 'lissajous':
         targetX = centerX + Math.sin(t * f) * span;
-        targetY = move.hover + Math.sin(t * f * 1.6 + 0.8) * (arenaH * move.yAmp);
+        targetY = hoverY + Math.sin(t * f * 1.6 + 0.8) * (arenaH * move.yAmp);
         break;
       case 'sweep':
         targetX = centerX + Math.sin(t * f * 0.55) * span;
-        targetY = move.hover + Math.abs(Math.sin(t * f * 0.8)) * (arenaH * move.yAmp);
+        targetY = hoverY + Math.abs(Math.sin(t * f * 0.8)) * (arenaH * move.yAmp);
         break;
       default:
         targetX = centerX + Math.sin(t * f) * span;
@@ -288,7 +286,7 @@ export class Boss {
     }
     this.sprite.x += (targetX - this.sprite.x) * Math.min(1, dtSec * 5.5);
     this.sprite.x = Phaser.Math.Clamp(this.sprite.x, 56, boundsWidth - 56);
-    this.sprite.y = Phaser.Math.Clamp(this.sprite.y, 84, arenaH * 0.56);
+    this.sprite.y = Phaser.Math.Clamp(this.sprite.y, floorY, arenaH * 0.62);
 
     const escorts = onSpawnEscort ?? this.onSpawnEscort;
     if (this.phase >= 2 && escorts) {

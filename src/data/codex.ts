@@ -86,6 +86,9 @@ function enemyUnlocks(family: string, minWave: number, variant: 1 | 2 | 3 | 4): 
     if (family === 'guard' || family === 'sentinel') {
       unlocks.push({ mode: 'bossRush', label: 'Boss Rush • boss escorts' });
     }
+    if (family === 'kamikaze') {
+      unlocks.push({ mode: 'adventure', sector: 5, label: 'Adventure • Sector 5 boss adds' });
+    }
   }
   return unlocks;
 }
@@ -170,12 +173,15 @@ function buildBossEntries(): CodexEntry[] {
         roman: ROMAN[index] ?? String(index + 1),
         title: phase.title,
         abilities: phase.abilities.map((a) => BOSS_ABILITY_NAMES[a as BossAbilityId]),
-        behavior:
+        behavior: `Uses ${phase.abilities
+          .map((a) => BOSS_ABILITY_NAMES[a])
+          .join(', ')}. ${
           index === 0
-            ? 'Opening pattern. Learn the gaps and keep your distance.'
+            ? 'Opening pattern. Learn the gaps.'
             : index === 1
-            ? 'Faster attacks. The arena fills with new hazards.'
-            : 'Endgame pressure. Every ability is live at once.'
+            ? 'Faster attacks and new hazards.'
+            : 'Maximum pressure. Abilities overlap.'
+        }`
       })),
       accent: boss.accentColor
     };

@@ -2250,14 +2250,18 @@ export class GameScene extends Phaser.Scene {
     this.spawnBurst(centerX, centerY, 0xfef08a, 60);
     this.spawnBurst(centerX, centerY, 0xf97316, 40);
 
-    // Every hostile on screen is deleted. Bosses survive at 1 HP minimum.
-    this.enemies.getActiveItems().forEach((enemy) => this.damageEnemy(enemy, enemy.hp + 100000));
-    this.turrets.getActiveItems().forEach((turret) => this.damageTurret(turret, turret.hp + 100000));
+    // Damages the whole screen hard, but no longer deletes every hull for free.
+    this.enemies.getActiveItems().forEach((enemy) =>
+      this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.75) + 120)
+    );
+    this.turrets.getActiveItems().forEach((turret) =>
+      this.damageTurret(turret, Math.round(turret.maxHp * 0.7) + 90)
+    );
     this.enemyBullets.forEachActive((b) => b.deactivate());
     if (this.boss && this.boss.active) {
       const nukeDamage = Math.min(
         Math.max(1, this.boss.hp - 1),
-        Math.round(this.boss.maxHp * 0.42)
+        Math.round(this.boss.maxHp * 0.3)
       );
       this.boss.hp = Math.max(1, this.boss.hp - nukeDamage);
       this.boss.flashHit();
@@ -2280,15 +2284,15 @@ export class GameScene extends Phaser.Scene {
         x: pt.x,
         y: pt.y,
         radius: 132,
-        remainingMs: 30000,
+        remainingMs: 18000,
         tickMs: 700,
         circle
       });
     }
-    this.falloutTimeMs = 30000;
+    this.falloutTimeMs = 18000;
     this.showChallengeBanner(
       'NUKE DEPLOYED',
-      'All hostiles purged. Radioactive fallout active for 30s.',
+      'Heavy damage across the arena. Fallout active for 18s.',
       3800,
       '#facc15'
     );
@@ -3066,11 +3070,13 @@ export class GameScene extends Phaser.Scene {
       const drops = this.boss.config.dropCount;
 
       const bossId = this.boss.config.id;
+      const bossName = this.boss.displayName;
       this.boss.destroy();
       this.boss = null;
       this.bossSpecials?.clear();
       this.bossGuardsAlive = 0;
       this.runBossesDefeated += 1;
+      if (this.mode === 'timeAttack') this.taKills[`BOSS • ${bossName}`] = 1;
 
       const state = saveManager.getState();
       if (this.mode !== 'training') {
@@ -3102,9 +3108,10 @@ export class GameScene extends Phaser.Scene {
 
   private damagePlayer(rawAmount: number, ignoreMitigation = false): void {
     const armorBoost = this.hasActivePowerUp('armorBoost') ? 0.65 : 1;
-    const res = this.player.applyDamage(rawAmount * armorBoost, ignoreMitigation);
+    const incoming = ignoreMitigation ? rawAmount : rawAmount * armorBoost;
+    const res = this.player.applyDamage(incoming, ignoreMitigation);
     if (!res.damaged) return;
-    if (this.mode === 'timeAttack') this.taDamageReceived += Math.round(rawAmount * armorBoost);
+    if (this.mode === 'timeAttack') this.taDamageReceived += Math.round(incoming);
 
     if (this.mode === 'training' && this.trainingConfig?.unlimitedHealth) {
       this.player.hp = this.player.maxHp;
@@ -4351,7 +4358,7 @@ export class GameScene extends Phaser.Scene {
     rec.lastPlayedAt = Date.now();
     const finalScore = this.getScore();
     if (finalScore > rec.bestScore) rec.bestScore = finalScore;
-    const value = this.mode === 'bossRush' || this.mode === 'hardcore' ? this.waveMgr.currentWave : this.runScore;
+    const value = this.mode === 'bossRush' || this.mode === 'hardcore' ? this.waveMgr.currentWave : finalScore;
     if (value > rec.bestValue) rec.bestValue = value;
     saveManager.persist(state);
   }

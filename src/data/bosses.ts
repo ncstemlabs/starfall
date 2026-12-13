@@ -152,12 +152,17 @@ export function getBossById(id: BossId): BossConfig {
   return BOSSES.find((b) => b.id === id) ?? BOSSES[0];
 }
 
+/** Classic/Boss Rush only use the five classic bosses. Campaign bosses stay campaign-only. */
+export const CLASSIC_BOSSES: BossConfig[] = BOSSES.filter((b) =>
+  ['harbinger', 'devourer', 'eclipse', 'voidWarden', 'starbreaker'].includes(b.id)
+);
+
 export function getBossForWave(wave: number): BossConfig {
-  const exact = BOSSES.find((b) => b.waveMilestone === wave);
+  const exact = CLASSIC_BOSSES.find((b) => b.waveMilestone === wave);
   if (exact) return exact;
 
-  const cycleIndex = Math.floor((Math.max(10, wave) - 10) / 10) % BOSSES.length;
-  const template = BOSSES[cycleIndex];
+  const cycleIndex = Math.floor((Math.max(10, wave) - 10) / 10) % CLASSIC_BOSSES.length;
+  const template = CLASSIC_BOSSES[cycleIndex];
   const extraCycles = Math.max(0, Math.floor((wave - 10) / 10));
   const scaleFactor = Math.pow(1.35, extraCycles);
 
