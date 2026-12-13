@@ -1,16 +1,20 @@
 import { PowerUpType, SectorThemeId } from '../types/game';
 
 export const BALANCE = {
-  // Temporary testing toggle: allows claiming & equipping any cosmetic skin for 0 coins
-  TEMP_FREE_SKINS_FOR_TESTING: true,
+  // Cosmetic test toggle. Keep false for normal play: skins must cost coins.
+  TEMP_FREE_SKINS_FOR_TESTING: false,
 
   // Player health & shield defaults
   BASE_PLAYER_HP: 100,
   BASE_PLAYER_SHIELD: 100,
-  HP_REGEN_INTERVAL_MS: 2000,
+  HP_REGEN_INTERVAL_MS: 2600,
   HP_REGEN_AMOUNT: 1,
   INVULN_ON_HIT_MS: 650,
   INVULN_ON_REVIVE_MS: 2400,
+
+  // Vertical play space: player can use ~80% of the screen height
+  PLAYER_TOP_MARGIN_RATIO: 0.13,
+  PLAYER_BOTTOM_MARGIN_PX: 96,
 
   // Revival scaling
   REVIVE_BASE_COST: 120,
@@ -19,13 +23,18 @@ export const BALANCE = {
   REVIVE_SHIELD_RESTORE_RATIO: 0.4,
 
   // Wave progression scaling
-  WAVE_TRANSITION_MS: 2200,
+  WAVE_TRANSITION_MS: 2000,
   BOSS_WAVE_INTERVAL: 10,
-  WAVE_HP_SCALE_PER_WAVE: 0.09,
-  WAVE_SPEED_SCALE_PER_WAVE: 0.025,
-  WAVE_MAX_CONCURRENT_ENEMIES: 18,
+  WAVE_HP_SCALE_PER_WAVE: 0.12,
+  WAVE_SPEED_SCALE_PER_WAVE: 0.03,
+  WAVE_MAX_CONCURRENT_ENEMIES: 20,
   WAVE_BASE_ENEMY_COUNT: 6,
   WAVE_ENEMY_COUNT_PER_WAVE: 2,
+  WAVE_FIRE_INTERVAL_SCALE_PER_WAVE: 0.026,
+  WAVE_FIRE_INTERVAL_MIN_SCALE: 0.42,
+  WAVE_PROJECTILE_SPEED_SCALE_PER_WAVE: 0.02,
+  WAVE_PROJECTILE_SPEED_MAX_SCALE: 1.6,
+  FORMATION_START_WAVE: 3,
 
   // Power-up drop weights & durations
   POWERUP_DURATIONS_MS: {
@@ -46,11 +55,14 @@ export const BALANCE = {
   ],
 
   // Performance caps
-  MAX_PLAYER_BULLETS: 90,
-  MAX_ENEMY_BULLETS: 120,
+  MAX_PLAYER_BULLETS: 110,
+  MAX_ENEMY_BULLETS: 160,
   MAX_PARTICLES: 220,
   MAX_COINS_ON_SCREEN: 120,
   MAX_POWERUPS_ON_SCREEN: 10,
+
+  // Missile lifetime safety net (also used by the Seeker Swarm ability)
+  HOMING_MISSILE_LIFE_MS: 5000,
 
   // Sector rotation every 3 waves
   SECTORS: [

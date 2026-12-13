@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
+import { BALANCE } from '../../config/balance';
 import { Poolable } from '../systems/ObjectPool';
+
+const MISSILE_TEXTURE = 'proj_missile';
 
 export class Projectile implements Poolable {
   public readonly sprite: Phaser.GameObjects.Sprite;
@@ -18,7 +21,12 @@ export class Projectile implements Poolable {
   public homing = false;
   public targetX: number | null = null;
   public targetY: number | null = null;
+
   private hitFlashMs = 0;
+  private homingAgeMs = 0;
+  private homingSpeed = 520;
+  private readonly homingTurnRate = 7.5; // radians per second
+  private isMissile = false;
 
   constructor(scene: Phaser.Scene) {
     this.sprite = scene.add.sprite(-100, -100, 'proj_player').setDepth(8).setVisible(false);
@@ -76,9 +84,23 @@ export class Projectile implements Poolable {
     this.homing = homing;
     this.targetX = typeof targetX === 'number' ? targetX : null;
     this.targetY = typeof targetY === 'number' ? targetY : null;
+    this.homingAgeMs = 0;
+    this.homingSpeed = Math.max(300, Math.hypot(vx, vy));
+    this.isMissile = textureKey === MISSILE_TEXTURE;
+    this.sprite.setRotation(this.isMissile ? Math.atan2(vy, vx) + Math.PI / 2 : 0);
     this.hitFlashMs = 0;
     this.hpBg.setVisible(false);
     this.hpFill.setVisible(false);
+  }
+
+  public setHomingTarget(x: number, y: number): void {
+    this.targetX = x;
+    this.targetY = y;
+  }
+
+  public clearHomingTarget(): void {
+    this.targetX = null;
+    this.targetY = null;
   }
 
   public takeDamage(amount: number): boolean {
@@ -113,21 +135,39 @@ export class Projectile implements Poolable {
       }
     }
 
-    if (this.homing && this.targetX !== null && this.targetY !== null) {
-      const dx = this.targetX - this.sprite.x;
-      const dy = this.targetY - this.sprite.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 4) {
-        const speed = Math.hypot(this.vx, this.vy) || 460;
-        const desiredVx = (dx / dist) * speed;
-        const desiredVy = (dy / dist) * speed;
-        this.vx = Phaser.Math.Linear(this.vx, desiredVx, Math.min(1, effDt * 8));
-        this.vy = Phaser.Math.Linear(this.vy, desiredVy, Math.min(1, effDt * 8));
+    if (this.homing) {
+      this.homingAgeMs += effDt * 1000;
+      // Safety net: a missile that has no target must not float forever.
+      if (this.homingAgeMs >= BALANCE.HOMING_MISSILE_LIFE_MS) {
+        this.deactivate();
+        return;
+      }
+
+      if (this.targetX !== null && this.targetY !== null) {
+        const dx = this.targetX - this.sprite.x;
+        const dy = this.targetY - this.sprite.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 2) {
+          const desiredAngle = Math.atan2(dy, dx);
+          const currentAngle = Math.atan2(this.vy, this.vx);
+          const angleDelta = Phaser.Math.Angle.Wrap(desiredAngle - currentAngle);
+          // Snap onto close targets so missiles cannot orbit them forever.
+          const maxTurn = dist < 160 ? Math.PI * 2 : this.homingTurnRate * effDt;
+          const turn = Phaser.Math.Clamp(angleDelta, -maxTurn, maxTurn);
+          const nextAngle = currentAngle + turn;
+          this.vx = Math.cos(nextAngle) * this.homingSpeed;
+          this.vy = Math.sin(nextAngle) * this.homingSpeed;
+        }
       }
     }
 
     this.sprite.x += this.vx * effDt;
     this.sprite.y += this.vy * effDt;
+
+    if (this.isMissile) {
+      this.sprite.setRotation(Math.atan2(this.vy, this.vx) + Math.PI / 2);
+    }
 
     if (this.hpBg.visible) {
       const barW = this.radius >= 10 ? 22 : 16;
@@ -152,7 +192,10 @@ export class Projectile implements Poolable {
     this.targetX = null;
     this.targetY = null;
     this.hitFlashMs = 0;
+    this.homingAgeMs = 0;
+    this.isMissile = false;
     this.sprite.clearTint();
+    this.sprite.setRotation(0);
     this.sprite.setVisible(false);
     this.sprite.setActive(false);
     this.sprite.setPosition(-120, -120);

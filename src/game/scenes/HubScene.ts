@@ -25,6 +25,7 @@ export class HubScene extends Phaser.Scene {
   public create(): void {
     const { width, height } = this.scale;
     const state = saveManager.getState();
+    this.cameras.main.fadeIn(200, 2, 4, 14);
     soundEngine.configure(state.settings);
     soundEngine.setMusicMode('hub');
 

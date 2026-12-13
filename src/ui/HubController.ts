@@ -6,8 +6,9 @@ import { COSMETICS } from '../data/cosmetics';
 import { SHIPS } from '../data/ships';
 import { UPGRADES, getUpgradeCost } from '../data/upgrades';
 import { saveManager } from '../storage/saveManager';
-import { AbilityId } from '../types/game';
+import { AbilityId, ControlAction, DEFAULT_KEY_BINDINGS, ShakeLevel } from '../types/game';
 import { ABILITY_ICONS, UI_ICONS } from './icons';
+import { formatKeyLabel } from './keyLabels';
 
 type HubTab = 'hangar' | 'garage' | 'upgrades' | 'abilities' | 'cosmetics' | 'stats' | 'settings';
 
@@ -26,6 +27,8 @@ export class HubController {
   private previewShipId: string;
   private previewCosmeticId: string;
   private confirmReset = false;
+  private rebindingAction: ControlAction | null = null;
+  private rebindHandler: ((e: KeyboardEvent) => void) | null = null;
   private readonly onPlay: () => void;
 
   constructor(onPlay: () => void) {
@@ -47,9 +50,51 @@ export class HubController {
   }
 
   public unmount(): void {
+    this.clearRebind();
     const layer = document.getElementById('ui-layer');
     if (layer) layer.innerHTML = '';
     this.root = null;
+  }
+
+  private clearRebind(): void {
+    if (this.rebindHandler) {
+      window.removeEventListener('keydown', this.rebindHandler, true);
+      this.rebindHandler = null;
+    }
+    this.rebindingAction = null;
+  }
+
+  private beginRebind(action: ControlAction): void {
+    this.clearRebind();
+    this.rebindingAction = action;
+    this.render();
+
+    const handler = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        this.clearRebind();
+        this.render();
+        return;
+      }
+
+      const state = saveManager.getState();
+      const actions = Object.keys(state.settings.keyBindings) as ControlAction[];
+      const conflict = actions.find(
+        (other) => other !== action && state.settings.keyBindings[other] === e.code
+      );
+      if (conflict) {
+        state.settings.keyBindings[conflict] = state.settings.keyBindings[action];
+      }
+      state.settings.keyBindings[action] = e.code;
+      saveManager.persist(state);
+      soundEngine.playClick();
+      this.clearRebind();
+      this.render();
+    };
+
+    this.rebindHandler = handler;
+    window.addEventListener('keydown', handler, true);
   }
 
   private render(preserveScroll = true): void {
@@ -107,6 +152,7 @@ export class HubController {
         if (tab) {
           soundEngine.unlock();
           soundEngine.playClick();
+          this.clearRebind();
           this.activeTab = tab;
           this.confirmReset = false;
           this.render(false);
@@ -118,6 +164,7 @@ export class HubController {
     if (backBtn) {
       backBtn.onclick = () => {
         soundEngine.playClick();
+        this.clearRebind();
         this.activeTab = 'hangar';
         this.confirmReset = false;
         this.render(false);
@@ -162,7 +209,8 @@ export class HubController {
   private renderArcadeMainMenu(): string {
     const state = saveManager.getState();
     const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
-    const slotKeys = ['SPC', 'SHF', 'ALT'];
+    const slotActions = ['ability1', 'ability2', 'ability3'] as const;
+    const slotKeys = slotActions.map((action) => formatKeyLabel(state.settings.keyBindings[action]));
 
     const equippedChips =
       state.equippedAbilities.length > 0
@@ -241,6 +289,7 @@ export class HubController {
             </button>
           </div>
         </section>
+        <div class="menu-credit">MADE BY NCSTEMLABS</div>
       </div>
     `;
   }
@@ -560,11 +609,33 @@ export class HubController {
 
   private renderSettings(): string {
     const set = saveManager.getState().settings;
+    const actions: { action: ControlAction; label: string }[] = [
+      { action: 'up', label: 'MOVE UP' },
+      { action: 'down', label: 'MOVE DOWN' },
+      { action: 'left', label: 'MOVE LEFT' },
+      { action: 'right', label: 'MOVE RIGHT' },
+      { action: 'fire', label: 'FIRE' },
+      { action: 'ability1', label: 'POWER 1' },
+      { action: 'ability2', label: 'POWER 2' },
+      { action: 'ability3', label: 'POWER 3' }
+    ];
+
+    const bindRows = actions
+      .map(({ action, label }) => {
+        const listening = this.rebindingAction === action;
+        return `<div class="bind-row">
+          <span>${label}</span>
+          <button type="button" class="bind-btn ${listening ? 'is-listening' : ''}" data-rebind="${action}">
+            ${listening ? 'PRESS A KEY...' : formatKeyLabel(set.keyBindings[action])}
+          </button>
+        </div>`;
+      })
+      .join('');
 
     return `
       <section class="scroll-pane">
         <div class="panel-card settings-card">
-          <h3>AUDIO & CONTROLS</h3>
+          <h3>AUDIO</h3>
           <label class="slider-row">
             <span>MASTER VOL (${Math.round(set.masterVolume * 100)}%)</span>
             <input id="set-master" type="range" min="0" max="100" value="${Math.round(set.masterVolume * 100)}" />
@@ -582,10 +653,27 @@ export class HubController {
             <button id="toggle-music" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">${set.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff} MUSIC: ${set.musicEnabled ? 'ON' : 'OFF'}</button>
             <button id="toggle-sfx" class="toggle-btn ${set.sfxEnabled ? 'on' : ''}">${set.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} SOUND: ${set.sfxEnabled ? 'ON' : 'OFF'}</button>
             <button id="toggle-autofire" class="toggle-btn ${set.autoFire ? 'on' : ''}">AUTO-FIRE: ${set.autoFire ? 'ON' : 'OFF'}</button>
-            <button id="toggle-shake" class="toggle-btn ${set.screenShake ? 'on' : ''}">SHAKE: ${set.screenShake ? 'ON' : 'OFF'}</button>
-            <button id="toggle-particles" class="toggle-btn ${set.particlesEnabled ? 'on' : ''}">FX: ${set.particlesEnabled ? 'ON' : 'OFF'}</button>
           </div>
+        </div>
 
+        <div class="panel-card settings-card">
+          <h3>SCREEN EFFECTS</h3>
+          <div class="toggle-grid">
+            <button id="cycle-shake" class="toggle-btn ${set.shakeLevel !== 'off' ? 'on' : ''}">SHAKE: ${set.shakeLevel.toUpperCase()}</button>
+            <button id="toggle-flashing" class="toggle-btn ${set.reducedFlashing ? 'on' : ''}">FLASHING: ${set.reducedFlashing ? 'REDUCED' : 'FULL'}</button>
+            <button id="toggle-particles" class="toggle-btn ${set.particlesEnabled ? 'on' : ''}">PARTICLES: ${set.particlesEnabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <p class="muted-text">Reduced flashing removes fast strobe effects. Shake can be low or off.</p>
+        </div>
+
+        <div class="panel-card settings-card">
+          <h3>CONTROLS</h3>
+          <p class="muted-text">Tap a binding, then press a new key. ESC always pauses. Arrow keys and WASD always move.</p>
+          <div class="bind-list">${bindRows}</div>
+          <button id="reset-bindings" class="btn-secondary">RESTORE DEFAULT KEYS</button>
+        </div>
+
+        <div class="panel-card settings-card">
           <div class="danger-zone">
             ${
               !this.confirmReset
@@ -597,6 +685,7 @@ export class HubController {
                    </div>`
             }
           </div>
+          <p class="credit-line">STARFALL &mdash; MADE BY NCSTEMLABS</p>
         </div>
       </section>
     `;
@@ -784,7 +873,7 @@ export class HubController {
 
     const bindToggle = (
       selector: string,
-      key: 'musicEnabled' | 'sfxEnabled' | 'autoFire' | 'screenShake' | 'particlesEnabled'
+      key: 'musicEnabled' | 'sfxEnabled' | 'autoFire' | 'particlesEnabled'
     ) => {
       const btn = this.root?.querySelector<HTMLButtonElement>(selector);
       if (!btn) return;
@@ -801,8 +890,51 @@ export class HubController {
     bindToggle('#toggle-music', 'musicEnabled');
     bindToggle('#toggle-sfx', 'sfxEnabled');
     bindToggle('#toggle-autofire', 'autoFire');
-    bindToggle('#toggle-shake', 'screenShake');
     bindToggle('#toggle-particles', 'particlesEnabled');
+
+    const shakeBtn = this.root.querySelector<HTMLButtonElement>('#cycle-shake');
+    if (shakeBtn) {
+      shakeBtn.onclick = () => {
+        const state = saveManager.getState();
+        const order: ShakeLevel[] = ['off', 'low', 'normal'];
+        const index = order.indexOf(state.settings.shakeLevel);
+        state.settings.shakeLevel = order[(index + 1) % order.length];
+        saveManager.persist(state);
+        soundEngine.playClick();
+        this.render();
+      };
+    }
+
+    const flashBtn = this.root.querySelector<HTMLButtonElement>('#toggle-flashing');
+    if (flashBtn) {
+      flashBtn.onclick = () => {
+        const state = saveManager.getState();
+        state.settings.reducedFlashing = !state.settings.reducedFlashing;
+        saveManager.persist(state);
+        soundEngine.playClick();
+        this.render();
+      };
+    }
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-rebind]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const action = btn.dataset.rebind as ControlAction | undefined;
+        if (action) this.beginRebind(action);
+      };
+    });
+
+    const resetBindings = this.root.querySelector<HTMLButtonElement>('#reset-bindings');
+    if (resetBindings) {
+      resetBindings.onclick = () => {
+        const state = saveManager.getState();
+        state.settings.keyBindings = { ...DEFAULT_KEY_BINDINGS };
+        saveManager.persist(state);
+        soundEngine.playClick();
+        this.clearRebind();
+        this.render();
+      };
+    }
 
     const resetAsk = this.root.querySelector<HTMLButtonElement>('#reset-ask-btn');
     if (resetAsk) {

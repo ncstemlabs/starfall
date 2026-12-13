@@ -10,12 +10,15 @@ import { getUpgradeConfig } from '../../data/upgrades';
 import { saveManager } from '../../storage/saveManager';
 import {
   ActivePowerUpState,
+  ControlAction,
   EnemyConfig,
   PowerUpType,
   RunSummary,
   TurretTypeId
 } from '../../types/game';
+import { ENEMIES } from '../../data/enemies';
 import { ABILITY_ICONS, POWERUP_ICONS, UI_ICONS } from '../../ui/icons';
+import { formatKeyLabel } from '../../ui/keyLabels';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
 import { Boss } from '../entities/Boss';
 import { Enemy, EnemyShotRequest } from '../entities/Enemy';
@@ -26,7 +29,7 @@ import { Turret, TurretLaserHitCheck, TurretShotRequest } from '../entities/Turr
 import { AbilityController } from '../systems/AbilityController';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
 import { ObjectPool } from '../systems/ObjectPool';
-import { WaveManager } from '../systems/WaveManager';
+import { FormationKind, WaveManager } from '../systems/WaveManager';
 
 interface CoinPickup {
   sprite: Phaser.GameObjects.Sprite;
@@ -57,8 +60,7 @@ interface HudElements {
   bossBox: HTMLElement;
   bossTitle: HTMLElement;
   bossFill: HTMLElement;
-  musicBtn: HTMLButtonElement;
-  sfxBtn: HTMLButtonElement;
+  announce: HTMLElement;
   modalHost: HTMLElement;
   abilityBtns: {
     btn: HTMLButtonElement;
@@ -78,6 +80,7 @@ const POWERUP_META: Record<PowerUpType, { label: string; cls: string }> = {
 };
 
 const SLOT_KEYS = ['SPC', 'SHF', 'ALT'] as const;
+const SLOT_ACTIONS = ['ability1', 'ability2', 'ability3'] as const;
 
 function pointToSegmentDist(
   px: number,
@@ -111,6 +114,18 @@ export class GameScene extends Phaser.Scene {
 
   private boss: Boss | null = null;
   private activePowerUps: ActivePowerUpState[] = [];
+
+  // Player velocity (used by enemy aim prediction) and custom key bindings
+  private playerVx = 0;
+  private playerVy = 0;
+  private lastPlayerX = Number.NaN;
+  private lastPlayerY = Number.NaN;
+  private bindings = saveManager.getState().settings.keyBindings;
+  private pressedKeys = new Set<string>();
+  private justPressedKeys = new Set<string>();
+  private keyupGuard: ((e: KeyboardEvent) => void) | null = null;
+  private blurGuard: (() => void) | null = null;
+  private lastAnnounceWave = -1;
   private shockwaveRing: Phaser.GameObjects.Arc | null = null;
   private shockwaveTimerMs = 0;
   private shockwaveMaxMs = 360;
@@ -179,8 +194,6 @@ export class GameScene extends Phaser.Scene {
   private lastHudBossKey = '';
   private lastHudBossPct = -1;
   private lastHudPowerUpSig = '';
-  private lastMusicOn: boolean | null = null;
-  private lastSfxOn: boolean | null = null;
   private lastChronoOn = false;
 
   constructor() {
@@ -190,6 +203,7 @@ export class GameScene extends Phaser.Scene {
   public create(): void {
     const { width, height } = this.scale;
     const state = saveManager.getState();
+    this.cameras.main.fadeIn(180, 2, 4, 14);
 
     this.runCoinsEarned = 0;
     this.runEnemiesDefeated = 0;
@@ -200,6 +214,14 @@ export class GameScene extends Phaser.Scene {
     this.isGameOver = false;
     this.waveTransitionTimerMs = 0;
     this.wavePulseTimerMs = 0;
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.lastPlayerX = Number.NaN;
+    this.lastPlayerY = Number.NaN;
+    this.lastAnnounceWave = -1;
+    this.bindings = state.settings.keyBindings;
+    this.pressedKeys.clear();
+    this.justPressedKeys.clear();
     this.turretSpawnTimerMs = 4600;
     this.activePowerUps = [];
     this.boss = null;
@@ -218,8 +240,6 @@ export class GameScene extends Phaser.Scene {
     this.lastHudBossKey = '';
     this.lastHudBossPct = -1;
     this.lastHudPowerUpSig = '';
-    this.lastMusicOn = null;
-    this.lastSfxOn = null;
     this.lastChronoOn = false;
 
     state.stats.totalRunsPlayed += 1;
@@ -254,11 +274,11 @@ export class GameScene extends Phaser.Scene {
     const moveSpeed = shipCfg.moveSpeed + state.upgrades.moveSpeed * movUp.perLevelValue;
     const shieldRegenPerSec = (state.upgrades.shieldRegen ?? 0) * shRegenUp.perLevelValue;
 
-    this.critChance = Math.min(0.65, ((state.upgrades.critChance ?? 0) * critUp.perLevelValue) / 100);
+    this.critChance = Math.min(0.4, ((state.upgrades.critChance ?? 0) * critUp.perLevelValue) / 100);
     this.bulletBusterMult = 1 + ((state.upgrades.bulletBuster ?? 0) * flakUp.perLevelValue) / 100;
     this.passiveMagnetRadius = (state.upgrades.magnetRange ?? 0) * magUp.perLevelValue;
     const cooldownScale = Math.max(
-      0.45,
+      0.62,
       1 - ((state.upgrades.abilityCooldown ?? 0) * cdUp.perLevelValue) / 100
     );
 
@@ -376,16 +396,28 @@ export class GameScene extends Phaser.Scene {
       };
     }
 
-    // Prevent browser menu focus on Alt and button activation on Space during gameplay
+    // Track bound keys directly so custom bindings work with any key code.
     this.keydownGuard = (e: KeyboardEvent) => {
       soundEngine.unlock();
-      if (e.code === 'AltLeft' || e.code === 'AltRight' || e.code === 'Space') {
-        if (!this.isPaused && !this.isGameOver) {
-          e.preventDefault();
-        }
+      this.pressedKeys.add(e.code);
+      this.justPressedKeys.add(e.code);
+      const isBound = Object.values(this.bindings).includes(e.code);
+      if ((isBound || e.code.startsWith('Alt')) && !this.isPaused && !this.isGameOver) {
+        e.preventDefault();
       }
     };
     window.addEventListener('keydown', this.keydownGuard, { passive: false });
+
+    this.keyupGuard = (e: KeyboardEvent) => {
+      this.pressedKeys.delete(e.code);
+    };
+    window.addEventListener('keyup', this.keyupGuard);
+
+    this.blurGuard = () => {
+      this.pressedKeys.clear();
+      this.justPressedKeys.clear();
+    };
+    window.addEventListener('blur', this.blurGuard);
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       soundEngine.unlock();
@@ -423,6 +455,132 @@ export class GameScene extends Phaser.Scene {
     this.input.on('pointerupoutside', releasePointer);
   }
 
+  private isActionDown(action: ControlAction): boolean {
+    const code = this.bindings[action];
+    return typeof code === 'string' && this.pressedKeys.has(code);
+  }
+
+  private isActionJustPressed(action: ControlAction): boolean {
+    const code = this.bindings[action];
+    return typeof code === 'string' && this.justPressedKeys.has(code);
+  }
+
+  private spawnFormation(configs: EnemyConfig[], formation: FormationKind): void {
+    const offsets: Record<FormationKind, { dx: number; dy: number }[]> = {
+      single: [{ dx: 0, dy: 0 }],
+      flank: [
+        { dx: -64, dy: -10 },
+        { dx: 64, dy: -10 }
+      ],
+      line: [
+        { dx: -66, dy: 0 },
+        { dx: 0, dy: -18 },
+        { dx: 66, dy: 0 }
+      ],
+      vee: [
+        { dx: 0, dy: -26 },
+        { dx: -54, dy: 0 },
+        { dx: 54, dy: 0 },
+        { dx: 0, dy: -52 }
+      ],
+      column: [
+        { dx: 0, dy: 0 },
+        { dx: 0, dy: -44 },
+        { dx: 0, dy: -88 },
+        { dx: 0, dy: -132 }
+      ]
+    };
+
+    const state = saveManager.getState();
+    const width = this.scale.width;
+    const baseX = Phaser.Math.Between(80, Math.max(90, width - 80));
+    const slots = offsets[formation] ?? offsets.single;
+
+    configs.forEach((cfg, index) => {
+      const slot = slots[index] ?? { dx: 0, dy: 0 };
+      const margin = cfg.radius + 20;
+      const x = Phaser.Math.Clamp(baseX + slot.dx, margin, Math.max(margin + 10, width - margin));
+      const enemy = this.enemies.acquire(
+        x,
+        -28 + slot.dy,
+        cfg,
+        this.waveMgr.getHpScale(),
+        this.waveMgr.getSpeedScale(),
+        this.waveMgr.getFireIntervalScale(),
+        this.waveMgr.getProjectileSpeedScale()
+      );
+      if (enemy) {
+        enemy.reducedFlashing = state.settings.reducedFlashing;
+      }
+    });
+  }
+
+  private spawnBossEscort(x: number, y: number): void {
+    if (this.enemies.getActiveItems().length >= 26) return;
+    const cfg = ENEMIES.elite;
+    const margin = cfg.radius + 16;
+    const clampedX = Phaser.Math.Clamp(x, margin, Math.max(margin + 10, this.scale.width - margin));
+    const clampedY = Phaser.Math.Clamp(y, 60, this.scale.height * 0.42);
+    const enemy = this.enemies.acquire(
+      clampedX,
+      clampedY,
+      cfg,
+      this.waveMgr.getHpScale(),
+      this.waveMgr.getSpeedScale(),
+      this.waveMgr.getFireIntervalScale(),
+      this.waveMgr.getProjectileSpeedScale()
+    );
+    if (enemy) {
+      enemy.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+    }
+  }
+
+  private findNearestTarget(
+    x: number,
+    y: number,
+    maxDist = Number.POSITIVE_INFINITY
+  ): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = maxDist;
+
+    this.enemies.forEachActive((enemy) => {
+      const dist = Math.hypot(enemy.sprite.x - x, enemy.sprite.y - y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x: enemy.sprite.x, y: enemy.sprite.y };
+      }
+    });
+
+    this.turrets.forEachActive((turret) => {
+      const dist = Math.hypot(turret.sprite.x - x, turret.sprite.y - y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x: turret.sprite.x, y: turret.sprite.y };
+      }
+    });
+
+    if (this.boss && this.boss.active) {
+      const dist = Math.hypot(this.boss.sprite.x - x, this.boss.sprite.y - y);
+      if (dist < bestDist) {
+        best = { x: this.boss.sprite.x, y: this.boss.sprite.y };
+      }
+    }
+
+    return best;
+  }
+
+  private updateHomingMissiles(): void {
+    this.playerBullets.forEachActive((bullet) => {
+      if (!bullet.homing) return;
+      const target = this.findNearestTarget(bullet.sprite.x, bullet.sprite.y, 640);
+      if (target) {
+        bullet.setHomingTarget(target.x, target.y);
+      } else {
+        bullet.clearHomingTarget();
+      }
+    });
+  }
+
   private beginWave(waveNumber: number): void {
     this.waveMgr.startWave(waveNumber);
     this.bg.setTheme(this.waveMgr.getSectorTheme());
@@ -437,9 +595,12 @@ export class GameScene extends Phaser.Scene {
 
     if (this.waveMgr.isBossWave(waveNumber)) {
       const bossCfg = getBossForWave(waveNumber);
-      this.boss = new Boss(this, this.scale.width * 0.5, bossCfg);
+      this.boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing);
       soundEngine.setMusicMode('boss');
-      soundEngine.playAbility();
+      soundEngine.playBossWarning();
+      if (state.settings.shakeLevel !== 'off') {
+        this.cameras.main.shake(260, 0.004);
+      }
     } else {
       soundEngine.setMusicMode('combat');
     }
@@ -496,7 +657,10 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    this.turrets.acquire(chosenX, chosenY, kind, this.waveMgr.getHpScale());
+    const turret = this.turrets.acquire(chosenX, chosenY, kind, this.waveMgr.getHpScale());
+    if (turret) {
+      turret.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+    }
   }
 
   public update(_time: number, delta: number): void {
@@ -509,40 +673,53 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.isPaused || this.isGameOver) {
+      this.justPressedKeys.clear();
       this.renderHud();
       return;
     }
 
     this.runDurationMs += dtMs;
+
+    if (Number.isFinite(this.lastPlayerX)) {
+      const safeDt = Math.max(0.001, dtSec);
+      this.playerVx = Phaser.Math.Clamp((this.player.sprite.x - this.lastPlayerX) / safeDt, -900, 900);
+      this.playerVy = Phaser.Math.Clamp((this.player.sprite.y - this.lastPlayerY) / safeDt, -900, 900);
+    }
+    this.lastPlayerX = this.player.sprite.x;
+    this.lastPlayerY = this.player.sprite.y;
     const chronoActive = this.abilities.isActive('chronoField');
-    const enemyTimeScale = chronoActive ? 0.35 : 1.0;
+    const enemyTimeScale = chronoActive ? 0.4 : 1.0;
 
     this.bg.update(
       dtSec,
       this.abilities.isActive('overdrive') ? 1.55 : chronoActive ? 0.45 : 1.0
     );
 
-    // Desktop ability keys: Space (slot 0), Shift (slot 1), Alt (slot 2) + 1/2/3 fallback
-    if (this.keys) {
-      if (
-        Phaser.Input.Keyboard.JustDown(this.keys.SPACE) ||
-        Phaser.Input.Keyboard.JustDown(this.keys.ONE)
-      ) {
-        this.triggerAbilitySlot(0);
-      }
-      if (
-        Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) ||
-        Phaser.Input.Keyboard.JustDown(this.keys.TWO)
-      ) {
-        this.triggerAbilitySlot(1);
-      }
-      if (
-        Phaser.Input.Keyboard.JustDown(this.keys.ALT) ||
-        Phaser.Input.Keyboard.JustDown(this.keys.THREE)
-      ) {
-        this.triggerAbilitySlot(2);
-      }
-    }
+    // Custom-bound ability keys plus the classic Space/Shift/Alt and 1/2/3 shortcuts.
+    const slot0 =
+      this.isActionJustPressed('ability1') ||
+      Boolean(
+        this.keys &&
+          (Phaser.Input.Keyboard.JustDown(this.keys.SPACE) ||
+            Phaser.Input.Keyboard.JustDown(this.keys.ONE))
+      );
+    const slot1 =
+      this.isActionJustPressed('ability2') ||
+      Boolean(
+        this.keys &&
+          (Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) ||
+            Phaser.Input.Keyboard.JustDown(this.keys.TWO))
+      );
+    const slot2 =
+      this.isActionJustPressed('ability3') ||
+      Boolean(
+        this.keys &&
+          (Phaser.Input.Keyboard.JustDown(this.keys.ALT) ||
+            Phaser.Input.Keyboard.JustDown(this.keys.THREE))
+      );
+    if (slot0) this.triggerAbilitySlot(0);
+    if (slot1) this.triggerAbilitySlot(1);
+    if (slot2) this.triggerAbilitySlot(2);
 
     this.abilities.update(dtMs);
     const overdriveActive = this.abilities.isActive('overdrive');
@@ -579,20 +756,7 @@ export class GameScene extends Phaser.Scene {
       this.waveMgr.tickSpawn(
         dtMs * enemyTimeScale,
         this.enemies.getActiveItems().length,
-        (cfg: EnemyConfig) => {
-          const margin = cfg.radius + 24;
-          const spawnX = Phaser.Math.Between(
-            margin,
-            Math.max(margin + 10, this.scale.width - margin)
-          );
-          this.enemies.acquire(
-            spawnX,
-            -24,
-            cfg,
-            this.waveMgr.getHpScale(),
-            this.waveMgr.getSpeedScale()
-          );
-        }
+        (configs, formation) => this.spawnFormation(configs, formation)
       );
       this.maybeSpawnTurret(dtMs * enemyTimeScale);
     }
@@ -603,6 +767,7 @@ export class GameScene extends Phaser.Scene {
     const bulletHpScale = Math.min(2.2, 1 + (this.waveMgr.currentWave - 1) * 0.06);
 
     const handleEnemyShot = (shot: EnemyShotRequest) => {
+      soundEngine.playEnemyShot();
       const tex = shot.textureKey ?? 'proj_enemy';
       const bHp = shot.bulletHp ?? Math.round(14 * bulletHpScale);
       this.enemyBullets.acquire(
@@ -623,6 +788,7 @@ export class GameScene extends Phaser.Scene {
     };
 
     const handleTurretShot = (shot: TurretShotRequest) => {
+      soundEngine.playEnemyShot();
       this.enemyBullets.acquire(
         shot.x,
         shot.y,
@@ -655,7 +821,9 @@ export class GameScene extends Phaser.Scene {
         px,
         py,
         handleEnemyShot,
-        enemyTimeScale
+        enemyTimeScale,
+        this.playerVx,
+        this.playerVy
       );
     });
 
@@ -674,11 +842,20 @@ export class GameScene extends Phaser.Scene {
     });
 
     if (this.boss && this.boss.active) {
-      this.boss.update(dtMs, this.scale.width, px, py, handleEnemyShot, enemyTimeScale);
+      this.boss.update(
+        dtMs,
+        this.scale.width,
+        px,
+        py,
+        handleEnemyShot,
+        (sx, sy) => this.spawnBossEscort(sx, sy),
+        enemyTimeScale
+      );
     }
 
     // Update projectiles, powerups, coins, particles
     this.playerBullets.forEachActive((b) => b.update(dtSec, this.scale.width, this.scale.height, 1));
+    this.updateHomingMissiles();
     this.enemyBullets.forEachActive((b) =>
       b.update(dtSec, this.scale.width, this.scale.height, enemyTimeScale)
     );
@@ -716,8 +893,10 @@ export class GameScene extends Phaser.Scene {
       const bonusCoins = 20 + this.waveMgr.currentWave * 6;
       this.grantCoins(bonusCoins);
       this.saveProgressNow();
+      soundEngine.playWaveClear();
     }
 
+    this.justPressedKeys.clear();
     this.renderHud();
   }
 
@@ -732,7 +911,8 @@ export class GameScene extends Phaser.Scene {
 
     const px = this.player.sprite.x;
     const py = this.player.sprite.y - 22;
-    const flicker = Math.floor(this.time.now / 45) % 2 === 0;
+    const reducedFlashing = saveManager.getState().settings.reducedFlashing;
+    const flicker = reducedFlashing ? true : Math.floor(this.time.now / 45) % 2 === 0;
 
     // Blazing crimson-gold player Solar Lance continuous beam (unblockable by enemy bullets!)
     this.playerLaserGfx.lineStyle(flicker ? 16 : 13, 0xf43f5e, 0.36);
@@ -746,9 +926,9 @@ export class GameScene extends Phaser.Scene {
 
     this.playerLaserTickMs -= dtMs;
     if (this.playerLaserTickMs > 0) return;
-    this.playerLaserTickMs = 110;
+    this.playerLaserTickMs = 130;
 
-    const beamDmg = Math.round(this.player.baseDamage * 1.45);
+    const beamDmg = Math.round(this.player.baseDamage * 1.15);
     const beamHalfWidth = 20;
 
     this.enemies.forEachActive((e) => {
@@ -843,12 +1023,12 @@ export class GameScene extends Phaser.Scene {
     let dx = 0;
     let dy = 0;
 
-    if (this.cursors?.left.isDown || this.keys?.A.isDown) dx -= 1;
-    if (this.cursors?.right.isDown || this.keys?.D.isDown) dx += 1;
-    if (this.cursors?.up.isDown || this.keys?.W.isDown) dy -= 1;
-    if (this.cursors?.down.isDown || this.keys?.S.isDown) dy += 1;
+    if (this.isActionDown('left') || this.cursors?.left.isDown || this.keys?.A.isDown) dx -= 1;
+    if (this.isActionDown('right') || this.cursors?.right.isDown || this.keys?.D.isDown) dx += 1;
+    if (this.isActionDown('up') || this.cursors?.up.isDown || this.keys?.W.isDown) dy -= 1;
+    if (this.isActionDown('down') || this.cursors?.down.isDown || this.keys?.S.isDown) dy += 1;
 
-    const speedMult = this.abilities.isActive('overdrive') ? 1.45 : 1.0;
+    const speedMult = this.abilities.isActive('overdrive') ? 1.35 : 1.0;
     const speed = this.player.moveSpeed * speedMult;
 
     if (dx !== 0 || dy !== 0) {
@@ -870,17 +1050,19 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    const padX = 24;
-    const topLimit = this.scale.height * 0.44;
-    const bottomLimit = this.scale.height - 82;
+    const padX = 20;
+    const topLimit = Math.max(64, this.scale.height * BALANCE.PLAYER_TOP_MARGIN_RATIO);
+    const bottomLimit = Math.max(topLimit + 40, this.scale.height - BALANCE.PLAYER_BOTTOM_MARGIN_PX);
     this.player.sprite.x = Phaser.Math.Clamp(this.player.sprite.x, padX, this.scale.width - padX);
     this.player.sprite.y = Phaser.Math.Clamp(this.player.sprite.y, topLimit, bottomLimit);
   }
 
   private updatePlayerWeapons(_dtMs: number, autoFire: boolean): void {
-    const manualFiring = Boolean(
-      this.keys?.Z.isDown || this.keys?.J.isDown || this.keys?.ENTER.isDown || this.pointerActive
-    );
+    const manualFiring =
+      this.isActionDown('fire') ||
+      Boolean(
+        this.keys?.Z.isDown || this.keys?.J.isDown || this.keys?.ENTER.isDown || this.pointerActive
+      );
     const shouldFire = autoFire || manualFiring;
     if (!shouldFire || this.player.fireCooldownMs > 0) return;
 
@@ -888,15 +1070,15 @@ export class GameScene extends Phaser.Scene {
     const cosCfg = getCosmeticById(state.selectedCosmeticId);
     const projTint = parseInt(cosCfg.projectileColor.replace('#', ''), 16);
 
-    const rapidMult =
+          const rapidMult =
       (this.hasActivePowerUp('rapidFire') ? 1.65 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.4 : 1) *
-      (this.abilities.isActive('overdrive') ? 1.5 : 1);
+      (this.abilities.isActive('overdrive') ? 1.35 : 1);
 
     const dmgMult =
       (this.hasActivePowerUp('damageBoost') ? 1.55 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.5 : 1) *
-      (this.abilities.isActive('laserCannon') ? 2.1 : 1);
+      (this.abilities.isActive('laserCannon') ? 1.55 : 1);
 
     const isCrit = this.critChance > 0 && Math.random() < this.critChance;
     const dmg = Math.round(this.player.baseDamage * dmgMult * (isCrit ? 2 : 1));
@@ -912,10 +1094,11 @@ export class GameScene extends Phaser.Scene {
 
     if (spreadActive) {
       const angles = [-0.34, -0.17, 0, 0.17, 0.34];
+      const spreadDmg = Math.max(1, Math.round(dmg * 0.7));
       for (const a of angles) {
         const vx = Math.sin(a) * 560;
         const vy = -Math.cos(a) * 560;
-        this.playerBullets.acquire(px, py, vx, vy, dmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
+        this.playerBullets.acquire(px, py, vx, vy, spreadDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
       }
     } else if (this.abilities.isActive('doubleShot') || this.hasActivePowerUp('overcharge')) {
       this.playerBullets.acquire(px - 11, py, 0, -560, dmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
@@ -942,7 +1125,11 @@ export class GameScene extends Phaser.Scene {
     const py = this.player.sprite.y;
 
     if (activated === 'empBlast') {
-      this.enemyBullets.forEachActive((b) => b.deactivate());
+      this.enemyBullets.forEachActive((b) => {
+        if (Math.hypot(b.sprite.x - px, b.sprite.y - py) < 330) {
+          b.deactivate();
+        }
+      });
       this.enemies.forEachActive((e) => {
         const dist = Math.hypot(e.sprite.x - px, e.sprite.y - py);
         if (dist < 280) {
@@ -963,11 +1150,11 @@ export class GameScene extends Phaser.Scene {
     } else if (activated === 'nanoRepair') {
       this.player.hp = Math.min(
         this.player.maxHp,
-        this.player.hp + Math.round(this.player.maxHp * 0.35)
+        this.player.hp + Math.round(this.player.maxHp * 0.3)
       );
       this.player.shield = Math.min(
         this.player.maxShield,
-        this.player.shield + Math.round(this.player.maxShield * 0.45)
+        this.player.shield + Math.round(this.player.maxShield * 0.35)
       );
       this.triggerShockwave(px, py, 0x4ade80);
       this.spawnBurst(px, py, 0x4ade80, 18);
@@ -979,14 +1166,14 @@ export class GameScene extends Phaser.Scene {
         absorbed++;
       });
       if (absorbed > 0) {
-        this.player.shield = Math.min(this.player.maxShield, this.player.shield + absorbed * 4);
-        this.grantCoins(absorbed * 2);
+        this.player.shield = Math.min(this.player.maxShield, this.player.shield + absorbed * 3);
+        this.grantCoins(absorbed);
       }
       this.triggerShockwave(px, py, 0x2dd4bf);
     } else if (activated === 'chronoField') {
       this.triggerShockwave(px, py, 0x60a5fa);
     } else if (activated === 'starfallRain') {
-      const count = 12;
+      const count = 8;
       for (let i = 0; i < count; i++) {
         const x = 24 + ((this.scale.width - 48) * i) / (count - 1);
         this.playerBullets.acquire(
@@ -994,7 +1181,7 @@ export class GameScene extends Phaser.Scene {
           this.scale.height - 20,
           Phaser.Math.Between(-24, 24),
           -620,
-          Math.round(this.player.baseDamage * 2.8),
+          Math.round(this.player.baseDamage * 1.9),
           true,
           'proj_starfall',
           undefined,
@@ -1010,26 +1197,28 @@ export class GameScene extends Phaser.Scene {
       const targets: { x: number; y: number }[] = [];
       this.enemies.forEachActive((e) => targets.push({ x: e.sprite.x, y: e.sprite.y }));
       this.turrets.forEachActive((t) => targets.push({ x: t.sprite.x, y: t.sprite.y }));
+      const missileDmg = Math.max(30, Math.round(this.player.baseDamage * 2.4));
       for (let i = 0; i < 8; i++) {
         const target = targets[i % Math.max(1, targets.length)];
-        const tx =
-          this.boss && this.boss.active ? this.boss.sprite.x : target?.x ?? this.scale.width * 0.5;
-        const ty = this.boss && this.boss.active ? this.boss.sprite.y : target?.y ?? 120;
+        const bossActive = Boolean(this.boss && this.boss.active);
+        const tx = bossActive ? this.boss?.sprite.x : target?.x;
+        const ty = bossActive ? this.boss?.sprite.y : target?.y;
         const spreadVx = (i - 3.5) * 45;
         this.playerBullets.acquire(
           px + (i - 3.5) * 7,
           py - 16,
           spreadVx,
           -440,
-          38,
+          missileDmg,
           true,
           'proj_missile',
           undefined,
           true,
-          tx,
-          ty
+          typeof tx === 'number' ? tx : undefined,
+          typeof ty === 'number' ? ty : undefined
         );
       }
+      soundEngine.playMissile();
     }
   }
 
@@ -1403,6 +1592,10 @@ export class GameScene extends Phaser.Scene {
       saveManager.persist(state);
 
       soundEngine.playExplosion(true);
+      if (state.settings.shakeLevel !== 'off') {
+        const strength = state.settings.shakeLevel === 'low' ? 0.006 : 0.012;
+        this.cameras.main.shake(380, strength);
+      }
       this.triggerShockwave(bx, by, 0xfacc15);
       this.spawnBurst(bx, by, 0xfacc15, 28);
       this.spawnCoins(bx, by, reward);
@@ -1419,8 +1612,13 @@ export class GameScene extends Phaser.Scene {
 
     const state = saveManager.getState();
     soundEngine.playExplosion(res.died);
-    if (state.settings.screenShake) {
-      this.cameras.main.shake(res.died ? 260 : 110, res.died ? 0.015 : 0.006);
+    if (!res.died) soundEngine.playPlayerHit();
+    if (state.settings.shakeLevel !== 'off') {
+      const low = state.settings.shakeLevel === 'low';
+      this.cameras.main.shake(
+        res.died ? 260 : 110,
+        (res.died ? 0.015 : 0.006) * (low ? 0.5 : 1)
+      );
     }
 
     if (res.died) {
@@ -1515,7 +1713,8 @@ export class GameScene extends Phaser.Scene {
     const abilityButtonsHtml = this.abilities.slots
       .map((slot, idx) => {
         const cfg = getAbilityConfig(slot.id);
-        const keyLabel = SLOT_KEYS[idx] ?? String(idx + 1);
+        const boundCode = this.bindings[SLOT_ACTIONS[idx]];
+        const keyLabel = boundCode ? formatKeyLabel(boundCode) : SLOT_KEYS[idx] ?? String(idx + 1);
         return `<button type="button" class="ability-btn is-ready" data-slot="${idx}" style="--ab-accent:${cfg.accentColor}" title="${cfg.name} (${keyLabel})">
           <span class="ability-key">${keyLabel}</span>
           <span class="ability-icon">${ABILITY_ICONS[slot.id]}</span>
@@ -1535,11 +1734,10 @@ export class GameScene extends Phaser.Scene {
           </div>
           <div class="hud-right-group">
             <div class="hud-coin-mini">${UI_ICONS.coin}<strong id="hud-coins">0</strong></div>
-            <button type="button" id="hud-music-btn" class="hud-icon-btn" title="Toggle Music" aria-label="Toggle Music"></button>
-            <button type="button" id="hud-sfx-btn" class="hud-icon-btn" title="Toggle Game Sound" aria-label="Toggle Game Sound"></button>
             <button type="button" id="hud-pause-btn" class="hud-icon-btn" title="Pause (ESC)" aria-label="Pause">${UI_ICONS.pause}</button>
           </div>
         </div>
+        <div id="hud-announce" class="hud-announce" hidden></div>
         <div class="hud-status">
           <div class="meter-line">
             ${UI_ICONS.hp}
@@ -1562,26 +1760,12 @@ export class GameScene extends Phaser.Scene {
       </div>
       <div class="hud-bottom-wrap">
         <div class="hud-bottom">${abilityButtonsHtml}</div>
-        <div class="hud-credit">Created by Nikhil Yerraguntla.</div>
+        <div class="hud-credit">Made by ncstemlabs.</div>
       </div>
       <div id="hud-modal-host"></div>
     `;
 
     layer.appendChild(this.hudRoot);
-
-    const musicBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-music-btn')!;
-    this.stopUiPropagation(musicBtn);
-    musicBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleMusicMute();
-    });
-
-    const sfxBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-sfx-btn')!;
-    this.stopUiPropagation(sfxBtn);
-    sfxBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleSfxMute();
-    });
 
     const pauseBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-pause-btn')!;
     this.stopUiPropagation(pauseBtn);
@@ -1620,8 +1804,7 @@ export class GameScene extends Phaser.Scene {
       bossBox: this.hudRoot.querySelector<HTMLElement>('#hud-boss')!,
       bossTitle: this.hudRoot.querySelector<HTMLElement>('#hud-boss-title')!,
       bossFill: this.hudRoot.querySelector<HTMLElement>('#hud-boss-fill')!,
-      musicBtn,
-      sfxBtn,
+      announce: this.hudRoot.querySelector<HTMLElement>('#hud-announce')!,
       modalHost: this.hudRoot.querySelector<HTMLElement>('#hud-modal-host')!,
       abilityBtns
     };
@@ -1649,6 +1832,19 @@ export class GameScene extends Phaser.Scene {
     }
     els.waveBadge.classList.toggle('is-pulse', this.wavePulseTimerMs > 0);
 
+    if (wave !== this.lastAnnounceWave) {
+      this.lastAnnounceWave = wave;
+      const sector = this.waveMgr.getSectorTheme();
+      const sectorLabel = sector.replace(/([A-Z])/g, ' $1').trim().toUpperCase();
+      els.announce.textContent = this.waveMgr.isBossWave(wave)
+        ? `WAVE ${wave}  •  BOSS INCOMING`
+        : `WAVE ${wave}  •  ${sectorLabel}`;
+      els.announce.hidden = false;
+      els.announce.classList.remove('is-visible');
+      void els.announce.offsetWidth;
+      els.announce.classList.add('is-visible');
+    }
+
     const remaining = this.waveMgr.getRemainingCount(
       this.enemies.getActiveItems().length,
       Boolean(this.boss && this.boss.active)
@@ -1661,18 +1857,6 @@ export class GameScene extends Phaser.Scene {
     if (state.coins !== this.lastHudCoins) {
       this.lastHudCoins = state.coins;
       els.coins.textContent = String(state.coins);
-    }
-
-    // Top-right audio mute icons
-    if (state.settings.musicEnabled !== this.lastMusicOn) {
-      this.lastMusicOn = state.settings.musicEnabled;
-      els.musicBtn.innerHTML = state.settings.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff;
-      els.musicBtn.classList.toggle('is-muted', !state.settings.musicEnabled);
-    }
-    if (state.settings.sfxEnabled !== this.lastSfxOn) {
-      this.lastSfxOn = state.settings.sfxEnabled;
-      els.sfxBtn.innerHTML = state.settings.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff;
-      els.sfxBtn.classList.toggle('is-muted', !state.settings.sfxEnabled);
     }
 
     // 2. HP & Shield bars with icons
@@ -1883,6 +2067,16 @@ export class GameScene extends Phaser.Scene {
       window.removeEventListener('keydown', this.keydownGuard);
       this.keydownGuard = null;
     }
+    if (this.keyupGuard) {
+      window.removeEventListener('keyup', this.keyupGuard);
+      this.keyupGuard = null;
+    }
+    if (this.blurGuard) {
+      window.removeEventListener('blur', this.blurGuard);
+      this.blurGuard = null;
+    }
+    this.pressedKeys.clear();
+    this.justPressedKeys.clear();
     this.pointerActive = false;
     this.activePointerId = null;
     this.pointerTargetX = null;

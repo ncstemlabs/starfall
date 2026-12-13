@@ -54,6 +54,8 @@ class SoundEngine {
   private settings: GameSettings | null = null;
   private musicMode: MusicMode = 'none';
   private musicTimer: number | null = null;
+  private musicSwitchTimer: number | null = null;
+  private musicBus: GainNode | null = null;
   private stepIndex = 0;
 
   // Cached noise buffers to avoid allocating large AudioBuffers on mobile during bursts
@@ -64,10 +66,14 @@ class SoundEngine {
 
   public configure(settings: GameSettings): void {
     this.settings = settings;
+    this.ensureContext();
+    if (!this.ctx) return;
     if (!settings.musicEnabled) {
       this.stopMusicLoop();
+      this.fadeMusicBus(0, 0.2);
     } else if (this.musicMode !== 'none' && this.musicTimer === null) {
       this.startMusicLoop(this.musicMode);
+      this.fadeMusicBus(1, 0.3);
     }
   }
 
@@ -84,6 +90,12 @@ class SoundEngine {
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
+    }
+    if (this.ctx && !this.musicBus) {
+      // Dedicated music bus so tracks can fade in and out without clicks.
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = 1;
+      this.musicBus.connect(this.ctx.destination);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -149,14 +161,39 @@ class SoundEngine {
     return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.musicVolume));
   }
 
+  private fadeMusicBus(target: number, durationSec: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus) return;
+    const now = ctx.currentTime;
+    const from = Math.max(0.0001, this.musicBus.gain.value);
+    this.musicBus.gain.cancelScheduledValues(now);
+    this.musicBus.gain.setValueAtTime(from, now);
+    this.musicBus.gain.exponentialRampToValueAtTime(Math.max(0.0001, target), now + durationSec);
+  }
+
   public setMusicMode(mode: MusicMode): void {
     if (this.musicMode === mode && this.musicTimer !== null) return;
     this.musicMode = mode;
     this.stepIndex = 0;
-    this.stopMusicLoop();
-    if (mode !== 'none' && this.settings?.musicEnabled) {
-      this.startMusicLoop(mode);
+
+    if (this.musicSwitchTimer !== null) {
+      window.clearTimeout(this.musicSwitchTimer);
+      this.musicSwitchTimer = null;
     }
+
+    // Fade the old track down, then start the new one and fade back in.
+    this.fadeMusicBus(0, 0.18);
+    this.stopMusicLoop();
+
+    if (mode === 'none' || !this.settings?.musicEnabled) return;
+
+    this.musicSwitchTimer = window.setTimeout(() => {
+      this.musicSwitchTimer = null;
+      if (this.musicMode !== mode || !this.settings?.musicEnabled) return;
+      this.startMusicLoop(mode);
+      this.fadeMusicBus(1, 0.35);
+      if (mode === 'boss') this.playBossIntro();
+    }, 190);
   }
 
   private playMusicVoice(
@@ -176,7 +213,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.musicBus ?? ctx.destination);
     osc.start(now);
     osc.stop(now + durSec + 0.01);
   }
@@ -191,7 +228,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(gainPeak, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.musicBus ?? ctx.destination);
     osc.start(now);
     osc.stop(now + 0.1);
   }
@@ -208,7 +245,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.musicBus ?? ctx.destination);
     src.start(now);
   }
 
@@ -424,6 +461,134 @@ class SoundEngine {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.25);
+  }
+
+  /** Short dramatic sting when a boss encounter starts. */
+  private playBossIntro(): void {
+    const vol = this.getMusicGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+    const notes = [164.81, 138.59, 110.0];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.16;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(vol * 0.12, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
+      osc.connect(gain);
+      gain.connect(this.musicBus ?? ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+  }
+
+  public playEnemyShot(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001 || !this.canPlayThrottled('enemyshot', 110)) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(320, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(140, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(vol * 0.035, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.11);
+  }
+
+  public playPlayerHit(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001 || !this.canPlayThrottled('playerhit', 90)) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(150, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(48, ctx.currentTime + 0.22);
+    gain.gain.setValueAtTime(vol * 0.16, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  }
+
+  public playWaveClear(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001 || !this.canPlayThrottled('waveclear', 400)) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.09;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(vol * 0.05, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.23);
+    });
+  }
+
+  public playBossWarning(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    [0, 0.28, 0.56].forEach((offset, idx) => {
+      const start = ctx.currentTime + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(idx === 2 ? 330 : 220, start);
+      gain.gain.setValueAtTime(vol * 0.09, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.23);
+    });
+  }
+
+  public playMissile(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001 || !this.canPlayThrottled('missile', 200)) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(2600, ctx.currentTime + 0.18);
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(320, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(760, ctx.currentTime + 0.18);
+    gain.gain.setValueAtTime(vol * 0.07, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.21);
   }
 
   public playClick(): void {

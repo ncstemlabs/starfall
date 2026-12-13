@@ -26,8 +26,8 @@ export const UPGRADES: UpgradeConfig[] = [
     name: 'Plasma Core',
     description: 'Increases base weapon damage per shot.',
     maxLevel: 10,
-    baseCost: 140,
-    costGrowth: 1.55,
+    baseCost: 165,
+    costGrowth: 1.6,
     perLevelValue: 4,
     unitLabel: '+4 DMG'
   },
@@ -36,7 +36,7 @@ export const UPGRADES: UpgradeConfig[] = [
     name: 'Cycle Accelerator',
     description: 'Reduces delay between shots.',
     maxLevel: 8,
-    baseCost: 160,
+    baseCost: 175,
     costGrowth: 1.62,
     perLevelValue: 6,
     unitLabel: '+6% RATE'
@@ -66,8 +66,8 @@ export const UPGRADES: UpgradeConfig[] = [
     name: 'Shield Recharger',
     description: 'Passively restores shields after 3s without taking damage.',
     maxLevel: 8,
-    baseCost: 170,
-    costGrowth: 1.58,
+    baseCost: 175,
+    costGrowth: 1.6,
     perLevelValue: 2,
     unitLabel: '+2 SHD/s'
   },
@@ -76,8 +76,8 @@ export const UPGRADES: UpgradeConfig[] = [
     name: 'Critical Matrix',
     description: 'Adds a chance for shots to deal 2x critical damage.',
     maxLevel: 8,
-    baseCost: 190,
-    costGrowth: 1.6,
+    baseCost: 210,
+    costGrowth: 1.62,
     perLevelValue: 5,
     unitLabel: '+5% CRIT',
     unlockWave: 3
@@ -108,8 +108,8 @@ export const UPGRADES: UpgradeConfig[] = [
     name: 'Salvage Scanner',
     description: 'Boosts coin rewards from enemies, turrets, and bosses.',
     maxLevel: 8,
-    baseCost: 180,
-    costGrowth: 1.65,
+    baseCost: 185,
+    costGrowth: 1.68,
     perLevelValue: 8,
     unitLabel: '+8% COINS',
     unlockWave: 5

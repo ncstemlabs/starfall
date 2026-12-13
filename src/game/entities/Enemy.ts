@@ -24,10 +24,13 @@ export class Enemy implements Poolable {
   public coinReward = 10;
   public dropChance = 0.1;
   public radius = 16;
+  public reducedFlashing = false;
 
   private spawnX = 0;
   private elapsedSec = 0;
   private fireTimerMs = 1500;
+  private fireIntervalScale = 1;
+  private projectileSpeedScale = 1;
   private baseVx = 0;
   private baseVy = 100;
   private hitFlashMs = 0;
@@ -41,7 +44,9 @@ export class Enemy implements Poolable {
     y: number,
     config: EnemyConfig,
     hpScale: number,
-    speedScale: number
+    speedScale: number,
+    fireIntervalScale = 1,
+    projectileSpeedScale = 1
   ): void {
     this.config = config;
     this.maxHp = Math.max(1, Math.round(config.hp * hpScale));
@@ -51,11 +56,16 @@ export class Enemy implements Poolable {
     this.coinReward = config.coinReward;
     this.dropChance = config.dropChance;
     this.radius = config.radius;
+    this.fireIntervalScale = Math.max(0.42, fireIntervalScale);
+    this.projectileSpeedScale = Math.max(1, projectileSpeedScale);
 
     this.spawnX = x;
     this.elapsedSec = 0;
-    this.fireTimerMs = Phaser.Math.Between(700, config.fireIntervalMs);
-    this.baseVx = Phaser.Math.Between(-45, 45);
+    this.fireTimerMs = Phaser.Math.Between(
+      600,
+      Math.round(config.fireIntervalMs * this.fireIntervalScale)
+    );
+    this.baseVx = Phaser.Math.Between(-55, 55);
     this.baseVy = this.speed;
     this.hitFlashMs = 0;
 
@@ -68,7 +78,11 @@ export class Enemy implements Poolable {
 
   public flashHit(): void {
     this.hitFlashMs = 55;
-    this.sprite.setTintFill(0xffffff);
+    if (this.reducedFlashing) {
+      this.sprite.setTint(0xffd6d6);
+    } else {
+      this.sprite.setTintFill(0xffffff);
+    }
   }
 
   public update(
@@ -78,7 +92,9 @@ export class Enemy implements Poolable {
     playerX: number,
     playerY: number,
     onShoot: (shot: EnemyShotRequest) => void,
-    timeScale = 1
+    timeScale = 1,
+    playerVx = 0,
+    playerVy = 0
   ): void {
     if (!this.active) return;
     if (this.hitFlashMs > 0) {
@@ -94,47 +110,47 @@ export class Enemy implements Poolable {
     switch (this.config.movement) {
       case 'zigzag': {
         this.sprite.y += this.speed * 0.72 * dtSec;
-        this.sprite.x = this.spawnX + Math.sin(this.elapsedSec * 3.6) * 72;
+        this.sprite.x = this.spawnX + Math.sin(this.elapsedSec * 3.9) * 74;
         break;
       }
       case 'circle': {
-        this.sprite.y += this.speed * 0.52 * dtSec;
-        this.sprite.x += Math.cos(this.elapsedSec * 2.8) * this.speed * 1.15 * dtSec;
+        this.sprite.y += this.speed * 0.5 * dtSec;
+        this.sprite.x += Math.cos(this.elapsedSec * 3.1) * this.speed * 1.25 * dtSec;
         break;
       }
       case 'dive': {
-        const diveFactor = this.elapsedSec > 1.2 ? 1.65 : 0.75;
+        const diveFactor = this.elapsedSec > 1.1 ? 1.8 : 0.72;
         this.sprite.y += this.speed * diveFactor * dtSec;
-        this.sprite.x += Math.sin(this.elapsedSec * 2.2) * 55 * dtSec;
+        this.sprite.x += Math.sin(this.elapsedSec * 2.4) * 62 * dtSec;
         break;
       }
       case 'swarm': {
-        this.sprite.y += this.speed * 0.85 * dtSec;
-        this.sprite.x += Math.sin(this.elapsedSec * 6.5) * 115 * dtSec;
+        this.sprite.y += this.speed * 0.9 * dtSec;
+        this.sprite.x += Math.sin(this.elapsedSec * 7.2) * 125 * dtSec;
         break;
       }
       case 'track': {
-        this.sprite.y += this.speed * 0.58 * dtSec;
+        this.sprite.y += this.speed * 0.55 * dtSec;
         const dx = playerX - this.sprite.x;
-        this.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), this.speed * 0.75 * dtSec);
+        this.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), this.speed * 0.9 * dtSec);
         break;
       }
       case 'straight':
       default: {
-        this.sprite.y += this.baseVy * 0.75 * dtSec;
+        this.sprite.y += this.baseVy * 0.78 * dtSec;
         this.sprite.x += this.baseVx * dtSec;
         break;
       }
     }
 
-    // Intelligent boundary handling: keep inside horizontal playfield and re-enter from top if past bottom
+    // Keep inside the horizontal playfield. Re-enter from the top when leaving the bottom.
     const margin = this.radius + 14;
     if (this.sprite.x < margin) {
       this.sprite.x = margin;
-      this.baseVx = Math.abs(this.baseVx) || 40;
+      this.baseVx = Math.abs(this.baseVx) || 60;
     } else if (this.sprite.x > boundsWidth - margin) {
       this.sprite.x = boundsWidth - margin;
-      this.baseVx = -(Math.abs(this.baseVx) || 40);
+      this.baseVx = -(Math.abs(this.baseVx) || 60);
     }
 
     if (this.sprite.y > boundsHeight + 28) {
@@ -149,19 +165,105 @@ export class Enemy implements Poolable {
 
     // Firing logic
     this.fireTimerMs -= effDtMs;
-    if (this.fireTimerMs <= 0 && this.sprite.y > 24 && this.sprite.y < boundsHeight * 0.72) {
-      this.fireTimerMs = this.config.fireIntervalMs;
-      const dx = playerX - this.sprite.x;
-      const dy = Math.max(40, playerY - this.sprite.y);
-      const len = Math.hypot(dx, dy) || 1;
-      const spd = this.config.projectileSpeed;
+    if (this.fireTimerMs <= 0 && this.sprite.y > 20 && this.sprite.y < boundsHeight * 0.82) {
+      this.fireTimerMs =
+        this.config.fireIntervalMs *
+        this.fireIntervalScale *
+        Phaser.Math.FloatBetween(0.88, 1.12);
+      this.fireWeapon(playerX, playerY, playerVx, playerVy, onShoot);
+    }
+  }
+
+  private fireWeapon(
+    playerX: number,
+    playerY: number,
+    playerVx: number,
+    playerVy: number,
+    onShoot: (shot: EnemyShotRequest) => void
+  ): void {
+    const speed = this.config.projectileSpeed * this.projectileSpeedScale;
+    const dx = playerX - this.sprite.x;
+    const dy = Math.max(40, playerY - this.sprite.y);
+    const travelSec = Math.hypot(dx, dy) / Math.max(120, speed);
+
+    // Faster enemies lead their shots; slower bombers mostly fire straight at the player.
+    const leadFactor =
+      this.config.id === 'sniper' || this.config.id === 'lancer'
+        ? 0.9
+        : this.config.id === 'elite' || this.config.id === 'weaver'
+        ? 0.6
+        : this.config.id === 'tank' || this.config.id === 'sentinel'
+        ? 0.35
+        : 0.18;
+
+    const aimX = playerX + playerVx * travelSec * leadFactor;
+    const aimY = playerY + playerVy * travelSec * leadFactor;
+    const aimDx = aimX - this.sprite.x;
+    const aimDy = Math.max(40, aimY - this.sprite.y);
+    const baseAngle = Math.atan2(aimDy, aimDx);
+    const x = this.sprite.x;
+    const y = this.sprite.y + this.radius * 0.7;
+
+    const shoot = (angle: number, spd: number, dmg = this.damage, heavy = false): void => {
       onShoot({
-        x: this.sprite.x,
-        y: this.sprite.y + this.radius * 0.7,
-        vx: (dx / len) * spd,
-        vy: (dy / len) * spd,
-        damage: this.damage
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        damage: dmg,
+        textureKey: heavy ? 'proj_heavy_orb' : 'proj_enemy',
+        bulletHp: heavy ? 32 : undefined
       });
+    };
+
+    switch (this.config.id) {
+      case 'sniper': {
+        shoot(baseAngle, speed * 1.35, this.damage + 2, true);
+        break;
+      }
+      case 'lancer': {
+        shoot(baseAngle, speed * 1.15, this.damage + 4, true);
+        break;
+      }
+      case 'bomber': {
+        for (const offset of [-0.2, 0, 0.2]) {
+          shoot(baseAngle + offset, speed, this.damage);
+        }
+        break;
+      }
+      case 'tank': {
+        for (const offset of [-0.28, 0, 0.28]) {
+          shoot(baseAngle + offset, speed * 0.95, this.damage);
+        }
+        break;
+      }
+      case 'sentinel': {
+        for (const offset of [-0.34, -0.17, 0, 0.17, 0.34]) {
+          shoot(baseAngle + offset, speed, this.damage);
+        }
+        break;
+      }
+      case 'weaver': {
+        for (const offset of [-0.24, 0, 0.24]) {
+          shoot(baseAngle + offset, speed * 1.05, this.damage);
+        }
+        break;
+      }
+      case 'elite': {
+        shoot(baseAngle - 0.12, speed * 1.1, this.damage);
+        shoot(baseAngle + 0.12, speed * 1.1, this.damage);
+        break;
+      }
+      case 'swarm': {
+        shoot(baseAngle, speed * 1.2, this.damage);
+        break;
+      }
+      case 'fighter':
+      case 'scout':
+      default: {
+        shoot(baseAngle, speed, this.damage);
+        break;
+      }
     }
   }
 

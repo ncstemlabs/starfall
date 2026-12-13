@@ -24,10 +24,10 @@ const TURRET_STATS: Record<
   TurretTypeId,
   { hp: number; cooldownMs: number; coinReward: number; dropChance: number; radius: number }
 > = {
-  pulse: { hp: 72, cooldownMs: 1850, coinReward: 34, dropChance: 0.24, radius: 19 },
-  laser: { hp: 88, cooldownMs: 2500, coinReward: 48, dropChance: 0.3, radius: 20 },
-  spread: { hp: 82, cooldownMs: 2250, coinReward: 42, dropChance: 0.26, radius: 20 },
-  plasma: { hp: 105, cooldownMs: 2550, coinReward: 52, dropChance: 0.32, radius: 21 }
+  pulse: { hp: 78, cooldownMs: 1700, coinReward: 34, dropChance: 0.24, radius: 19 },
+  laser: { hp: 94, cooldownMs: 2300, coinReward: 48, dropChance: 0.3, radius: 20 },
+  spread: { hp: 88, cooldownMs: 2050, coinReward: 42, dropChance: 0.26, radius: 20 },
+  plasma: { hp: 112, cooldownMs: 2350, coinReward: 52, dropChance: 0.32, radius: 21 }
 };
 
 export class Turret implements Poolable {
@@ -44,6 +44,7 @@ export class Turret implements Poolable {
   public radius = 19;
   public coinReward = 34;
   public dropChance = 0.24;
+  public reducedFlashing = false;
 
   private fireTimerMs = 1200;
   private burstRemaining = 0;
@@ -238,7 +239,7 @@ export class Turret implements Poolable {
 
     if (this.laserState === 'charging') {
       this.laserStateTimerMs -= effDtMs;
-      const blink = Math.floor(this.laserStateTimerMs / 75) % 2 === 0;
+      const blink = this.reducedFlashing ? true : Math.floor(this.laserStateTimerMs / 75) % 2 === 0;
       const progress = 1 - Math.max(0, this.laserStateTimerMs / 1050);
 
       // Pulsing telegraph lock-on laser sightline
@@ -261,7 +262,7 @@ export class Turret implements Poolable {
 
     // Firing full high-damage unshootable laser beam (exact world coordinates)
     this.laserStateTimerMs -= effDtMs;
-    const flicker = Math.floor(this.laserStateTimerMs / 45) % 2 === 0;
+    const flicker = this.reducedFlashing ? true : Math.floor(this.laserStateTimerMs / 45) % 2 === 0;
 
     // Outer crimson aura
     this.laserGfx.lineStyle(flicker ? 16 : 13, 0xef4444, 0.38);

@@ -1,4 +1,27 @@
-import { AbilityId, GameSettings, PlayerStats, SaveDataV1, UpgradeId } from '../types/game';
+import {
+  AbilityId,
+  ControlAction,
+  DEFAULT_KEY_BINDINGS,
+  GameSettings,
+  KeyBindings,
+  PlayerStats,
+  SaveDataV1,
+  ShakeLevel,
+  UpgradeId
+} from '../types/game';
+
+const CONTROL_ACTIONS: ControlAction[] = [
+  'up',
+  'down',
+  'left',
+  'right',
+  'fire',
+  'ability1',
+  'ability2',
+  'ability3'
+];
+
+const SHAKE_LEVELS: ShakeLevel[] = ['off', 'low', 'normal'];
 
 const STORAGE_KEY = 'starfall_save_v1';
 const CURRENT_VERSION = 1;
@@ -40,7 +63,9 @@ export function createDefaultSettings(): GameSettings {
     sfxVolume: 0.8,
     musicEnabled: true,
     sfxEnabled: true,
-    screenShake: true,
+    shakeLevel: 'normal',
+    reducedFlashing: false,
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
     particlesEnabled: true,
     autoFire: true,
     pixelScaleMode: 'sharp'
@@ -216,6 +241,28 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
   const rawSettings = (obj.settings && typeof obj.settings === 'object'
     ? obj.settings
     : {}) as Record<string, unknown>;
+
+  const legacyShakeOff = rawSettings.screenShake === false;
+  const rawShakeLevel = rawSettings.shakeLevel;
+  const shakeLevel: ShakeLevel = SHAKE_LEVELS.includes(rawShakeLevel as ShakeLevel)
+    ? (rawShakeLevel as ShakeLevel)
+    : legacyShakeOff
+    ? 'off'
+    : base.settings.shakeLevel;
+
+  const rawBindings = (rawSettings.keyBindings && typeof rawSettings.keyBindings === 'object'
+    ? rawSettings.keyBindings
+    : {}) as Record<string, unknown>;
+  const keyBindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
+  const usedCodes = new Set<string>();
+  for (const action of CONTROL_ACTIONS) {
+    const code = rawBindings[action];
+    if (typeof code === 'string' && code.length > 0 && code.length <= 24 && !usedCodes.has(code)) {
+      keyBindings[action] = code;
+      usedCodes.add(code);
+    }
+  }
+
   const settings: GameSettings = {
     masterVolume: clampUnitFloat(rawSettings.masterVolume, base.settings.masterVolume),
     musicVolume: clampUnitFloat(rawSettings.musicVolume, base.settings.musicVolume),
@@ -228,10 +275,12 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
       typeof rawSettings.sfxEnabled === 'boolean'
         ? rawSettings.sfxEnabled
         : base.settings.sfxEnabled,
-    screenShake:
-      typeof rawSettings.screenShake === 'boolean'
-        ? rawSettings.screenShake
-        : base.settings.screenShake,
+    shakeLevel,
+    reducedFlashing:
+      typeof rawSettings.reducedFlashing === 'boolean'
+        ? rawSettings.reducedFlashing
+        : base.settings.reducedFlashing,
+    keyBindings,
     particlesEnabled:
       typeof rawSettings.particlesEnabled === 'boolean'
         ? rawSettings.particlesEnabled

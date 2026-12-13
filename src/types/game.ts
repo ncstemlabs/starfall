@@ -35,7 +35,35 @@ export type EnemyTypeId =
   | 'swarm'
   | 'sniper'
   | 'bomber'
-  | 'elite';
+  | 'elite'
+  | 'weaver'
+  | 'lancer'
+  | 'sentinel';
+
+export type ControlAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'fire'
+  | 'ability1'
+  | 'ability2'
+  | 'ability3';
+
+export type KeyBindings = Record<ControlAction, string>;
+
+export type ShakeLevel = 'off' | 'low' | 'normal';
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  up: 'KeyW',
+  down: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  fire: 'KeyJ',
+  ability1: 'Space',
+  ability2: 'ShiftLeft',
+  ability3: 'AltLeft'
+};
 
 export type BossId =
   | 'harbinger'
@@ -165,7 +193,9 @@ export interface GameSettings {
   sfxVolume: number;
   musicEnabled: boolean;
   sfxEnabled: boolean;
-  screenShake: boolean;
+  shakeLevel: ShakeLevel;
+  reducedFlashing: boolean;
+  keyBindings: KeyBindings;
   particlesEnabled: boolean;
   autoFire: boolean;
   pixelScaleMode: 'sharp' | 'balanced';
