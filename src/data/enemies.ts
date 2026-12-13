@@ -406,6 +406,28 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
     role: 'guard',
     attack: 'Twin aimed cannon shots.',
     special: 'Escort hull. Guards bosses and elite groups.'
+  },
+  kamikaze: {
+    id: 'kamikaze',
+    name: 'Kamikaze',
+    description: 'A screaming red dart with one order: reach your hull. It never fires. It only closes.',
+    hp: 42,
+    speed: 265,
+    damage: 0,
+    coinReward: 18,
+    dropChance: 0.08,
+    scoreValue: 160,
+    movement: 'hunt',
+    fireIntervalMs: 0,
+    projectileSpeed: 0,
+    minWave: 8,
+    radius: 15,
+    primaryColor: '#ef4444',
+    accentColor: '#fecaca',
+    role: 'striker',
+    attack: 'No guns. Rams your ship for 45 damage.',
+    special: 'Destroyed on contact. Deals its damage exactly once.',
+    ramDamage: 45
   }
 };
 

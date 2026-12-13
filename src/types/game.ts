@@ -28,7 +28,10 @@ export type AbilityId =
   | 'tripleSpread'
   | 'gravityWell'
   | 'phaseDash'
-  | 'nuke';
+  | 'nuke'
+  | 'piercingRounds'
+  | 'shieldSurge'
+  | 'afterburner';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -52,7 +55,8 @@ export type EnemyTypeId =
   | 'disruptor'
   | 'summoner'
   | 'hunter'
-  | 'guard';
+  | 'guard'
+  | 'kamikaze';
 
 /** Wave-gated strength tier of a hull. V1 is the base version. */
 export type EnemyVariant = 1 | 2 | 3 | 4;
@@ -242,6 +246,8 @@ export interface EnemyConfig {
   shieldHp?: number;
   /** Support behaviour handled by the scene. */
   support?: 'repair' | 'disrupt' | 'summon';
+  /** Contact damage. Applies once, then the hull is destroyed (Kamikaze). */
+  ramDamage?: number;
 }
 
 export interface BossConfig {
@@ -262,6 +268,8 @@ export interface BossConfig {
   phases?: number;
   /** Named special abilities, shown in the Codex and boss warnings. */
   abilities?: string[];
+  /** Phase names, one per phase. */
+  phaseTitles?: string[];
   /** Where the boss can be met. */
   encounter?: string;
 }
@@ -288,9 +296,13 @@ export interface AchievementDef {
 
 export interface AdventureState {
   sector: number; // 1..5, highest sector the player can attempt
-  wave: number; // 1..11 (11 = boss fight)
+  wave: number; // 1..25 (25 = boss fight)
   completed: boolean;
   totalDeaths: number;
+  /** True once the player has reached the final encounter. */
+  finalBossRevealed: boolean;
+  /** True once the opening story sequence has played. */
+  introSeen: boolean;
 }
 
 export interface ModeRecord {
@@ -355,6 +367,8 @@ export interface SaveDataV1 {
   selectedCosmeticId: string;
   unlockedProjectiles: ProjectileId[];
   selectedProjectileId: ProjectileId;
+  unlockedBulletTints: string[];
+  selectedBulletTint: string;
   discoveredEnemies: string[];
   discoveredBosses: string[];
   discoveredTurrets: string[];

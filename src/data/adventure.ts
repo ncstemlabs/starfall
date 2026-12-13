@@ -128,34 +128,43 @@ export const ADVENTURE_SECTORS: SectorDef[] = [
     fireMult: 0.62,
     enemyPool: ['tank', 'sentinel', 'elite', 'lancer', 'bomber', 'weaver', 'guard', 'disruptor', 'artillery', 'repair'],
     bossId: 'ancientOne',
-    mission: 'Reach the Core and kill the thing eating your sun.',
-    briefing: 'The heart of the rift. Every hazard you survived lives here, and so does the oldest thing in the galaxy. It is eating your sun.',
-    clearText: 'The Ancient One falls. The rift collapses inward, and time itself begins to run backwards.',
-    bossName: 'THE ANCIENT ONE',
+    mission: 'Reach the Core and face the unknown.',
+    briefing: 'The heart of the rift. Every hazard you survived lives here, and so does the thing that is eating your sun. No record names it.',
+    clearText: 'The unknown falls. The rift collapses inward, and time itself begins to run backwards.',
+    bossName: '???',
     bossAbility: 'REALITY FRACTURE',
-    bossIntel: 'It breaks the arena itself. Later phases leave more unstable ground.',
-    story: ['Comets and black holes everywhere.', 'The Core beats like a heart.', 'The Ancient One is awake.'],
+    bossIntel: 'It breaks the arena itself. Later phases leave more unstable ground. Its name is still unknown.',
+    story: ['Comets and black holes everywhere.', 'The Core beats like a heart.', 'Something inside the Core is awake.'],
     accent: '#f59e0b',
     ambient: 'core'
   }
 ];
 
-export const ADVENTURE_WAVES_PER_SECTOR = 10;
+/** Regular waves in every sector. The boss is wave 25. */
+export const ADVENTURE_WAVES_PER_SECTOR = 24;
 
 export function getSectorDef(index: number): SectorDef {
   return ADVENTURE_SECTORS.find((s) => s.index === index) ?? ADVENTURE_SECTORS[0];
 }
 
-/** Waves 1-10 are normal, wave 11 is the sector boss. */
+/** Waves 1-24 are normal, wave 25 is the sector boss. */
 export function isSectorBossWave(wave: number): boolean {
   return wave > ADVENTURE_WAVES_PER_SECTOR;
 }
 
-/** Display name of the boss that ends this sector. */
-export function sectorBossName(index: number): string {
+/**
+ * Display name of the boss that ends this sector.
+ * The final boss stays masked until the player actually reaches it.
+ */
+export function sectorBossName(index: number, finalBossRevealed = false): string {
   const def = getSectorDef(index);
+  if (def.bossId === 'ancientOne' && !finalBossRevealed) return '???';
   return BOSS_NAMES[def.bossId] ?? 'SECTOR BOSS';
 }
+
+/** Where a story beat belongs inside the 24-wave sector. */
+export const ADVENTURE_STORY_WAVES = [1, 12, 24] as const;
+
 
 const BOSS_NAMES: Record<string, string> = {
   finalFrontier: 'THE FINAL FRONTIER',

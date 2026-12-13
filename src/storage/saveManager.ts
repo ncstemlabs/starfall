@@ -114,7 +114,7 @@ export function createDefaultSettings(): GameSettings {
 const ALL_MODES: GameMode[] = ['classic', 'timeAttack', 'bossRush', 'adventure', 'hardcore', 'training'];
 
 export function createDefaultAdventure(): AdventureState {
-  return { sector: 1, wave: 1, completed: false, totalDeaths: 0 };
+  return { sector: 1, wave: 1, completed: false, totalDeaths: 0, finalBossRevealed: false, introSeen: false };
 }
 
 function createEmptyRecord(): ModeRecord {
@@ -173,6 +173,8 @@ export function createDefaultSave(): SaveDataV1 {
     selectedCosmeticId: 'default_cyan',
     unlockedProjectiles: ['standard'],
     selectedProjectileId: 'standard',
+    unlockedBulletTints: ['standard'],
+    selectedBulletTint: 'standard',
     discoveredEnemies: [],
     discoveredBosses: [],
     discoveredTurrets: [],
@@ -278,6 +280,15 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     typeof obj.selectedProjectileId === 'string' &&
     unlockedProjectiles.includes(obj.selectedProjectileId as ProjectileId)
       ? (obj.selectedProjectileId as ProjectileId)
+      : 'standard';
+
+  const rawTints = Array.isArray(obj.unlockedBulletTints) ? obj.unlockedBulletTints : [];
+  const unlockedBulletTints = Array.from(
+    new Set(['standard', ...rawTints.filter((t): t is string => typeof t === 'string')])
+  );
+  const selectedBulletTint =
+    typeof obj.selectedBulletTint === 'string' && unlockedBulletTints.includes(obj.selectedBulletTint)
+      ? obj.selectedBulletTint
       : 'standard';
 
   const discoveredEnemies = Array.isArray(obj.discoveredEnemies)
@@ -386,9 +397,11 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     : {}) as Record<string, unknown>;
   const adventure: AdventureState = {
     sector: Math.min(5, Math.max(1, clampNonNegInt(rawAdventure.sector, 1))),
-    wave: Math.min(11, Math.max(1, clampNonNegInt(rawAdventure.wave, 1))),
+    wave: Math.min(25, Math.max(1, clampNonNegInt(rawAdventure.wave, 1))),
     completed: rawAdventure.completed === true,
-    totalDeaths: clampNonNegInt(rawAdventure.totalDeaths, 0)
+    totalDeaths: clampNonNegInt(rawAdventure.totalDeaths, 0),
+    finalBossRevealed: rawAdventure.finalBossRevealed === true || rawAdventure.completed === true,
+    introSeen: rawAdventure.introSeen === true
   };
 
   const rawRecords = (obj.modeRecords && typeof obj.modeRecords === 'object'
@@ -478,6 +491,8 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     selectedCosmeticId,
     unlockedProjectiles,
     selectedProjectileId,
+    unlockedBulletTints,
+    selectedBulletTint,
     discoveredEnemies,
     discoveredBosses,
     discoveredTurrets,

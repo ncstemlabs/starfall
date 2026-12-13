@@ -5,6 +5,7 @@ import { evaluateAchievements } from '../../data/achievements';
 import { getAbilityConfig } from '../../data/abilities';
 import { getBossForWave } from '../../data/bosses';
 import { getCosmeticById } from '../../data/cosmetics';
+import { getBulletTint } from '../../data/bulletTints';
 import { getDailyForDate, type DailyModifier } from '../../data/dailies';
 import { getProjectileById } from '../../data/projectiles';
 import { getShipById } from '../../data/ships';
@@ -38,6 +39,7 @@ import {
 import { BOSS_RUSH_BONUS_STATS, BOSS_RUSH_WAVE_HEAL, TIME_ATTACK_MS } from './modeConstants';
 import { ENEMIES } from '../../data/enemies';
 import { ABILITY_ICONS, POWERUP_ICONS, UI_ICONS } from '../../ui/icons';
+import { BOSS_ABILITY_NAMES, BossAbilityId, ROMAN } from '../../data/bossKits';
 import { formatKeyLabel } from '../../ui/keyLabels';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
 import { Boss } from '../entities/Boss';
@@ -202,6 +204,16 @@ export class GameScene extends Phaser.Scene {
   private turrets!: ObjectPool<Turret>;
   private bossSpecials!: BossSpecialSet;
   private bossSpecialTimerMs = 0;
+  private bossAbilityStep = 0;
+  private taKills: Record<string, number> = {};
+  private taDamageDealt = 0;
+  private taDamageReceived = 0;
+  private taCombo = 0;
+  private taBestCombo = 0;
+  private taComboMs = 0;
+  private storyOpen = false;
+  private previousBestScore = 0;
+  private bulletTintHex: number | null = null;
   private supportPulseMs = 0;
   private abilityLockMs = 0;
   private bossGuardsAlive = 0;
@@ -372,6 +384,7 @@ export class GameScene extends Phaser.Scene {
     this.runBossesDefeated = 0;
     this.runDurationMs = 0;
     this.runScore = 0;
+    this.previousBestScore = state.modeRecords[this.mode]?.bestScore ?? 0;
     this.reviveUsed = false;
     this.isPaused = false;
     this.isGameOver = false;
@@ -425,6 +438,13 @@ export class GameScene extends Phaser.Scene {
     this.bossSpawnDelayMs = 0;
     this.bossWaveTotal = 1;
     this.adventureCleared = false;
+    this.bossAbilityStep = 0;
+    this.taKills = {};
+    this.taDamageDealt = 0;
+    this.taDamageReceived = 0;
+    this.taCombo = 0;
+    this.taBestCombo = 0;
+    this.taComboMs = 0;
     this.hazards?.clear();
     this.hazards = null;
     if (this.mode === 'adventure' || this.incomingAdventure) this.initAdventureRun();
@@ -447,7 +467,10 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    const tintDef = getBulletTint(isTraining && this.incomingTraining ? 'standard' : state.selectedBulletTint);
+    this.bulletTintHex = tintDef.color ? parseInt(tintDef.color.replace('#', ''), 16) : null;
     soundEngine.configure(state.settings);
+    soundEngine.setModeForGame(this.mode);
     soundEngine.setMusicMode('combat');
 
     this.bg = new BackgroundRenderer(this, width, height);
@@ -703,6 +726,71 @@ export class GameScene extends Phaser.Scene {
 
     this.input.on('pointerup', releasePointer);
     this.input.on('pointerupoutside', releasePointer);
+    this.maybeStartStoryIntro();
+  }
+
+  /** Opening campaign briefing. Runs once, before the first Adventure wave. */
+  private maybeStartStoryIntro(): void {
+    if (this.mode !== 'adventure' || this.sector !== 1 || this.adventureWave !== 1) return;
+    const state = saveManager.getState();
+    if (state.adventure.introSeen) return;
+    this.storyOpen = true;
+    const slides = [
+      {
+        title: 'THE LIGHT IS GOING OUT',
+        line: 'Your sun is dying. A rift opened at the edge of human space, and something inside it is eating the light.'
+      },
+      {
+        title: 'FIVE SECTORS',
+        line: 'The trail runs from the Frontier picket, through the nebula wreck fields, into the Void, through hive space, to the Core.'
+      },
+      {
+        title: 'ONE MISSION',
+        line: 'Cut through every sector. Break the thing that waits at the end. Bring the light home.'
+      }
+    ];
+    let index = 0;
+    const overlay = document.createElement('div');
+    overlay.className = 'story-cinematic';
+    const paint = (): void => {
+      const slide = slides[index];
+      overlay.innerHTML = `
+        <div class="story-glow"></div>
+        <div class="story-panel">
+          <p class="story-kicker">STARFALL • PROLOGUE ${index + 1}/${slides.length}</p>
+          <h2 class="story-title">${slide.title}</h2>
+          <p class="story-line">${slide.line}</p>
+          <div class="story-dots">${slides.map((_, i) => `<span class="${i === index ? 'is-on' : ''}"></span>`).join('')}</div>
+          <div class="story-actions">
+            <button type="button" class="btn-secondary" id="story-skip">SKIP</button>
+            <button type="button" class="btn-primary" id="story-next">${index === slides.length - 1 ? 'BEGIN MISSION' : 'CONTINUE'}</button>
+          </div>
+        </div>`;
+      overlay.querySelector<HTMLButtonElement>('#story-next')?.addEventListener('click', advance);
+      overlay.querySelector<HTMLButtonElement>('#story-skip')?.addEventListener('click', finish);
+    };
+    const advance = (): void => {
+      index += 1;
+      if (index >= slides.length) {
+        finish();
+        return;
+      }
+      soundEngine.playClick();
+      paint();
+    };
+    const finish = (): void => {
+      if (!this.storyOpen) return;
+      this.storyOpen = false;
+      overlay.classList.add('is-out');
+      window.setTimeout(() => overlay.remove(), 300);
+      const st = saveManager.getState();
+      st.adventure.introSeen = true;
+      saveManager.persist(st);
+      soundEngine.playWaveClear();
+    };
+    paint();
+    document.body.appendChild(overlay);
+    soundEngine.playBossWarning();
   }
 
   private isActionDown(action: ControlAction): boolean {
@@ -763,6 +851,7 @@ export class GameScene extends Phaser.Scene {
       );
       if (enemy) {
         enemy.reducedFlashing = state.settings.reducedFlashing;
+        enemy.damage = Math.max(1, Math.round(enemy.damage * this.waveMgr.getDamageScale()));
         this.discoverEnemy(cfg.codexId ?? cfg.id);
       }
     });
@@ -891,6 +980,9 @@ export class GameScene extends Phaser.Scene {
     if (bossWave) {
       const bossCfg = getBossForWave(waveNumber);
       this.boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing);
+      this.applyBossPhaseHook(this.boss);
+      this.bossSpecialTimerMs = 6200;
+      this.bossAbilityStep = 0;
       this.discoverBoss(bossCfg.id);
       soundEngine.setMusicMode('boss');
       soundEngine.playBossWarning();
@@ -914,6 +1006,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private maybeSpawnTurret(dtMs: number): void {
+    if (this.mode === 'bossRush') return;
     if (this.waveTransitionTimerMs > 0) return;
     const maxTurrets = this.waveMgr.currentWave >= 5 ? 3 : 2;
     const activeTurrets = this.turrets.getActiveItems();
@@ -961,6 +1054,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   public update(_time: number, delta: number): void {
+    if (this.storyOpen) return;
     const dtMs = Math.min(delta, 50);
     const dtSec = dtMs / 1000;
     const state = saveManager.getState();
@@ -976,6 +1070,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.runDurationMs += dtMs;
+    if (this.mode === 'timeAttack') {
+      this.taComboMs -= dtMs;
+      if (this.taComboMs <= 0) this.taCombo = 0;
+    }
 
     if (Number.isFinite(this.lastPlayerX)) {
       const safeDt = Math.max(0.001, dtSec);
@@ -1207,11 +1305,12 @@ export class GameScene extends Phaser.Scene {
         px,
         py,
         handleEnemyShot,
-        (sx, sy) => this.spawnBossEscort(sx, sy),
+        this.mode === 'bossRush' ? undefined : (sx, sy) => this.spawnBossEscort(sx, sy),
         enemyTimeScale
       );
     }
     this.bossSpecials.update(dtMs, px, py, this.boss?.sprite.x ?? 0, this.boss?.sprite.y ?? 0);
+    this.checkKamikazeCollisions();
     this.updateBossSpecialTimer(dtMs);
     this.abilityLockMs = Math.max(0, this.abilityLockMs - dtMs);
 
@@ -1454,7 +1553,9 @@ export class GameScene extends Phaser.Scene {
     if (this.isActionDown('up') || this.cursors?.up.isDown || this.keys?.W.isDown) dy -= 1;
     if (this.isActionDown('down') || this.cursors?.down.isDown || this.keys?.S.isDown) dy += 1;
 
-    const speedMult = this.abilities.isActive('overdrive') ? 1.35 : 1.0;
+    const speedMult =
+      (this.abilities.isActive('overdrive') ? 1.35 : 1) *
+      (this.abilities.isActive('afterburner') ? 1.45 : 1);
     const speed = this.player.moveSpeed * speedMult * this.player.slowFactor;
 
     if (dx !== 0 || dy !== 0) {
@@ -1530,10 +1631,8 @@ export class GameScene extends Phaser.Scene {
       ? undefined
       : isCrit
       ? 0xfef08a
-      : projCfg.tint
-      ? parseInt(projCfg.tint.replace('#', ''), 16)
-      : projTint;
-    const piercing = laserActive || projCfg.pierce;
+      : this.bulletTintHex ?? (projCfg.tint ? parseInt(projCfg.tint.replace('#', ''), 16) : projTint);
+    const piercing = laserActive || projCfg.pierce || this.abilities.isActive('piercingRounds');
     const speed = 560 * projCfg.speedMult;
     const scale = laserActive ? 1 : projCfg.scale;
     const explosiveRadius = laserActive ? 0 : projCfg.explosiveRadius;
@@ -1713,6 +1812,13 @@ export class GameScene extends Phaser.Scene {
       });
       this.triggerShockwave(gx, gy, 0x818cf8);
       soundEngine.playBossWarning();
+    } else if (activated === 'shieldSurge') {
+      this.player.shield = Math.min(
+        this.player.maxShield,
+        this.player.shield + Math.round(this.player.maxShield * 0.6)
+      );
+      this.triggerShockwave(px, py, 0x38bdf8);
+      this.spawnBurst(px, py, 0x38bdf8, 18);
     } else if (activated === 'nuke') {
       this.performNuke();
     }
@@ -1837,64 +1943,174 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** Schedules the Adventure boss set-piece ability. */
+  /** Schedules boss phase abilities for every mode. */
   private updateBossSpecialTimer(dtMs: number): void {
     this.releaseStaleGuards();
+    if (!this.boss || !this.boss.active) return;
     if (this.bossSpecialTimerMs > 0) {
       this.bossSpecialTimerMs -= dtMs;
       return;
     }
-    if (this.mode !== 'adventure' || !this.boss || !this.boss.active) return;
+    const boss = this.boss;
+    const abilities = boss.phaseAbilities.filter((id) => this.bossAbilityAllowed(id));
+    if (abilities.length === 0) {
+      this.bossSpecialTimerMs = 9000;
+      return;
+    }
+    const ability = abilities[this.bossAbilityStep % abilities.length];
+    this.bossAbilityStep += 1;
+    this.bossSpecialTimerMs = Math.max(4600, 10800 - (boss.phase - 1) * 1400 - this.sector * 200);
+    this.castBossAbility(ability, boss);
+  }
 
-    const def = getSectorDef(this.sector);
+  private bossAbilityAllowed(id: BossAbilityId): boolean {
+    if (this.mode === 'bossRush') {
+      return !['turret', 'escorts', 'kamikaze', 'guards'].includes(id);
+    }
+    return true;
+  }
+
+  private applyBossPhaseHook(boss: Boss): void {
+    boss.onPhaseChange = (change) => {
+      const accent = boss.config.accentColor;
+      this.showChallengeBanner(
+        `${boss.displayName} — PHASE ${ROMAN[change.phase - 1] ?? change.phase}`,
+        `${change.title}. Its attack pattern changes.`,
+        3200,
+        accent
+      );
+      this.lastHudBossKey = '';
+      this.bossSpecialTimerMs = Math.min(this.bossSpecialTimerMs, 1400);
+      soundEngine.playBossWarning();
+      if (saveManager.getState().settings.shakeLevel !== 'off') {
+        this.cameras.main.shake(220, 0.006);
+      }
+    };
+  }
+
+  private castBossAbility(id: BossAbilityId, boss: Boss): void {
+    const bx = boss.sprite.x;
+    const by = boss.sprite.y;
     const px = this.player.sprite.x;
     const py = this.player.sprite.y;
-    const phase2 = this.boss.phase2;
-    const x = this.boss.sprite.x;
-    const y = this.boss.sprite.y;
-    const power = 1 + (this.sector - 1) * 0.22 + (phase2 ? 0.3 : 0);
-    this.bossSpecialTimerMs = phase2 ? 7600 : 10800;
+    const accent = boss.config.accentColor;
+    const power = 1 + (this.sector - 1) * 0.18 + (boss.phase - 1) * 0.18;
 
-    switch (def.bossId) {
-      case 'finalFrontier':
-        this.bossSpecials.castLockdown(x, y, power, def.accent);
+    switch (id) {
+      case 'lockdown':
+        this.bossSpecials.castLockdown(bx, by, power, accent);
         break;
-      case 'starNebula':
-        this.bossSpecials.castEcho(x, y, 'boss_starNebula', def.accent, px, py);
+      case 'echo':
+      case 'decoys':
+        this.bossSpecials.castEcho(bx, by, boss.sprite.texture.key, accent, px, py);
         break;
-      case 'voidRegent':
-        this.bossSpecials.castRift(def.accent);
+      case 'rift':
+        this.bossSpecials.castRift(accent);
         break;
-      case 'alienKing': {
+      case 'guards': {
         let spawned = 0;
-        for (let i = 0; i < 3; i++) {
-          const angle = -Math.PI / 2 + (Math.PI * 2 * i) / 3;
-          if (
-            this.spawnBossGuard(
-              x + Math.cos(angle) * 96,
-              Phaser.Math.Clamp(y + Math.sin(angle) * 60, 90, this.scale.height * 0.5)
-            )
-          ) {
+        for (let i = 0; i < 2; i++) {
+          const angle = -Math.PI / 2 + (Math.PI * 2 * i) / 2;
+          if (this.spawnBossGuard(bx + Math.cos(angle) * 96, Phaser.Math.Clamp(by + Math.sin(angle) * 60, 90, this.scale.height * 0.5))) {
             spawned += 1;
           }
         }
-        this.bossGuardsAlive = spawned;
         if (spawned > 0) {
-          this.showChallengeBanner(
-            'ROYAL GUARD',
-            `${spawned} Praetorian${spawned === 1 ? '' : 's'} shield the King. Break them.`,
-            3000,
-            '#22c55e'
-          );
-          soundEngine.playBossWarning();
+          this.bossGuardsAlive += spawned;
+          this.showChallengeBanner('ROYAL GUARD', `${spawned} Praetorian shield the boss. Break them.`, 2600, accent);
         }
         break;
       }
-      case 'ancientOne':
-      default:
-        this.bossSpecials.castFracture(def.accent, px, py, phase2 ? 4 : 3);
+      case 'fracture':
+        this.bossSpecials.castFracture(accent, px, py, boss.phase >= 4 ? 4 : 3);
+        break;
+      case 'kamikaze':
+        for (let i = 0; i < 3; i++) this.spawnKamikaze();
+        this.showChallengeBanner('KAMIKAZE CALL', 'Three suicide darts are closing on your hull.', 2200, '#ef4444');
+        break;
+      case 'escorts':
+        this.spawnBossEscort(bx - 70, by + 26);
+        this.spawnBossEscort(bx + 70, by + 26);
+        break;
+      case 'wall':
+        boss.queuePattern('wall');
+        break;
+      case 'zone':
+        this.bossSpecials.castFracture(accent, px, py, 2);
+        break;
+      case 'gravity': {
+        const gx = Phaser.Math.Clamp(px, 110, this.scale.width - 110);
+        const gy = Phaser.Math.Clamp(py - 130, 120, this.scale.height * 0.55);
+        const circle = this.add.circle(gx, gy, 160, 0x312e81, 0.14).setStrokeStyle(3, 0x818cf8, 0.8).setDepth(6);
+        this.gravityWells.push({ x: gx, y: gy, radius: 160, remainingMs: 5200, tickMs: 0, circle });
+        break;
+      }
+      case 'turret': {
+        if (this.mode === 'bossRush') break;
+        const pool: TurretTypeId[] = ['pulse', 'laser', 'spread', 'plasma'];
+        const kind = pool[Phaser.Math.Between(0, pool.length - 1)];
+        this.turrets.acquire(Phaser.Math.Between(60, this.scale.width - 60), Phaser.Math.Between(100, 180), kind, this.waveMgr.getHpScale());
+        this.discoverTurret(kind);
+        break;
+      }
+      case 'teleport': {
+        const nx = Phaser.Math.Between(80, this.scale.width - 80);
+        const ny = Phaser.Math.Between(110, Math.round(this.scale.height * 0.45));
+        this.spawnBurst(bx, by, 0x60a5fa, 14);
+        boss.blinkTo(nx, ny);
+        this.spawnBurst(nx, ny, 0x60a5fa, 14);
+        break;
+      }
+      case 'rapid':
+        boss.rapidFireMs = 2600 + boss.phase * 500;
+        break;
+      case 'barrier':
+        boss.restoreShield(boss.maxShield * 0.22);
         break;
     }
+    if (id !== 'wall' && id !== 'rapid' && id !== 'barrier') {
+      this.showChallengeBanner(
+        `${boss.displayName} • ${BOSS_ABILITY_NAMES[id].toUpperCase()}`,
+        'Read the arena and move.',
+        1700,
+        accent
+      );
+    }
+  }
+
+  private spawnKamikaze(): void {
+    const cfg = this.waveMgr.configFor('kamikaze');
+    const x = Phaser.Math.Between(cfg.radius + 20, this.scale.width - cfg.radius - 20);
+    const enemy = this.enemies.acquire(
+      x,
+      70,
+      cfg,
+      this.waveMgr.getHpScale(),
+      this.waveMgr.getSpeedScale(),
+      this.waveMgr.getFireIntervalScale(),
+      this.waveMgr.getProjectileSpeedScale(),
+      true,
+      true
+    );
+    if (enemy) this.discoverEnemy(cfg.codexId ?? cfg.id);
+  }
+
+  /** Contact damage is applied once, then the Kamikaze is removed. */
+  private checkKamikazeCollisions(): void {
+    if (this.player.invulnTimerMs > 0 || this.isGameOver) return;
+    const px = this.player.sprite.x;
+    const py = this.player.sprite.y;
+    this.enemies.forEachActive((enemy) => {
+      if (!enemy.active || !enemy.config.ramDamage) return;
+      if (Math.hypot(enemy.sprite.x - px, enemy.sprite.y - py) > enemy.radius + this.player.radius) return;
+      const damage = enemy.config.ramDamage;
+      const ex = enemy.sprite.x;
+      const ey = enemy.sprite.y;
+      enemy.deactivate();
+      this.spawnBurst(ex, ey, 0xef4444, 18);
+      soundEngine.playExplosion(false);
+      this.damagePlayer(damage, true);
+    });
   }
 
   private spawnBossGuard(x: number, y: number): boolean {
@@ -2424,7 +2640,8 @@ export class GameScene extends Phaser.Scene {
     const state = saveManager.getState();
     const luckCfg = getUpgradeConfig('powerUpLuck');
     const luckBonus = state.upgrades.powerUpLuck * (luckCfg.perLevelValue / 100);
-    const chance = Math.min(0.75, baseChance + luckBonus);
+    // Power-ups are rarer in Phase 4: stronger abilities cost more and drop less.
+    const chance = Math.min(0.6, (baseChance + luckBonus) * 0.7);
     if (Math.random() > chance) return;
 
     const totalWeight = BALANCE.POWERUP_DROP_WEIGHTS.reduce((s, w) => s + w.weight, 0);
@@ -2769,8 +2986,12 @@ export class GameScene extends Phaser.Scene {
       this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 3);
       return;
     }
+    const beforeHp = Math.max(0, enemy.hp);
     const hullDamage = enemy.absorbDamage(amount * this.enemyArmorMult);
     enemy.hp -= hullDamage;
+    if (this.mode === 'timeAttack') {
+      this.taDamageDealt += Math.round(Math.max(0, beforeHp - Math.max(0, enemy.hp)));
+    }
     enemy.flashHit();
     soundEngine.playHit();
     this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 5);
@@ -2790,7 +3011,13 @@ export class GameScene extends Phaser.Scene {
       enemy.deactivate();
       this.waveMgr.defeatedCount += 1;
       this.runEnemiesDefeated += 1;
-      this.addScore(enemy.scoreValue);
+      this.awardKill(enemy);
+      if (this.mode === 'timeAttack') {
+        this.taKills[enemy.config.name] = (this.taKills[enemy.config.name] ?? 0) + 1;
+        this.taCombo += 1;
+        this.taBestCombo = Math.max(this.taBestCombo, this.taCombo);
+        this.taComboMs = 2800;
+      }
 
       if (this.mode === 'hardcore') {
         this.spawnCoins(ex, ey, Math.max(1, Math.round(reward * 0.8)));
@@ -2822,7 +3049,11 @@ export class GameScene extends Phaser.Scene {
     if (!this.boss || !this.boss.active) return;
     let mult = this.bossSpecials?.bossDamageMultiplier ?? 1;
     if (this.bossGuardsAlive > 0) mult *= 0.55;
+    const bossBefore = Math.max(0, this.boss.hp + this.boss.shield);
     this.boss.applyDamage(amount * mult);
+    if (this.mode === 'timeAttack') {
+      this.taDamageDealt += Math.round(Math.max(0, bossBefore - Math.max(0, this.boss.hp + this.boss.shield)));
+    }
     this.boss.flashHit();
     soundEngine.playHit();
     this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xf43f5e, 6);
@@ -2869,10 +3100,11 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private damagePlayer(rawAmount: number): void {
+  private damagePlayer(rawAmount: number, ignoreMitigation = false): void {
     const armorBoost = this.hasActivePowerUp('armorBoost') ? 0.65 : 1;
-    const res = this.player.applyDamage(rawAmount * armorBoost);
+    const res = this.player.applyDamage(rawAmount * armorBoost, ignoreMitigation);
     if (!res.damaged) return;
+    if (this.mode === 'timeAttack') this.taDamageReceived += Math.round(rawAmount * armorBoost);
 
     if (this.mode === 'training' && this.trainingConfig?.unlimitedHealth) {
       this.player.hp = this.player.maxHp;
@@ -3256,15 +3488,12 @@ export class GameScene extends Phaser.Scene {
 
     // 3. Boss bar
     if (this.boss && this.boss.active) {
-      const bossKey = this.boss.displayName;
+      const bossKey = `${this.boss.displayName}|${this.boss.phase}`;
       if (bossKey !== this.lastHudBossKey) {
         this.lastHudBossKey = bossKey;
-        const phaseTag = this.mode === 'adventure'
-          ? this.boss.phase2
-            ? ' • PHASE 2/2'
-            : ' • PHASE 1/2'
-          : '';
-        els.bossTitle.textContent = `${bossKey} — ${this.boss.displayTitle}${phaseTag}`;
+        const phaseTag = ` • PHASE ${ROMAN[this.boss.phase - 1] ?? this.boss.phase}/${ROMAN[this.boss.maxPhases - 1] ?? this.boss.maxPhases}`;
+        const phaseName = this.boss.phaseTitle;
+        els.bossTitle.textContent = `${this.boss.displayName} — ${phaseName}${phaseTag}`;
         els.bossBox.hidden = false;
       }
       if (els.bossExtra) {
@@ -3277,7 +3506,7 @@ export class GameScene extends Phaser.Scene {
         if (this.boss.maxShield > 0) {
           parts.push(`SHD ${Math.ceil(this.boss.shield)}/${this.boss.maxShield}`);
         }
-        if (this.boss.phase2) parts.push('PHASE 2');
+        if (this.boss.phase > 1) parts.push(`PHASE ${ROMAN[this.boss.phase - 1] ?? this.boss.phase}`);
         const extra = parts.join(' • ');
         if (els.bossExtra.textContent !== extra) els.bossExtra.textContent = extra;
         els.bossExtra.hidden = extra.length === 0;
@@ -3651,34 +3880,46 @@ export class GameScene extends Phaser.Scene {
   }
 
   private renderModeResult(mode: 'timeUp' | 'sectorClear'): string {
-    const state = saveManager.getState();
-    const record = state.modeRecords[this.mode];
     const score = this.getScore();
     const kills = this.runEnemiesDefeated;
     const accuracyNote = kills > 0 ? `${Math.round(score / Math.max(1, kills))} pts / kill` : '—';
 
     if (mode === 'timeUp') {
-      const isRecord = record && score >= record.bestScore && score > 0;
+      const isRecord = score > this.previousBestScore && score > 0;
+      const survival = Math.floor(this.runDurationMs / 1000);
+      const killRows = Object.entries(this.taKills)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([name, count]) => `<li><span>${name}</span><strong>${count}</strong></li>`)
+        .join('');
+      const accuracy = this.taDamageDealt > 0
+        ? `${Math.round((score / this.taDamageDealt) * 100) / 100} pts / damage`
+        : accuracyNote;
       return `<div class="overlay-modal">
         <div class="modal-card is-timeup">
           <h2>TIME EXPIRED</h2>
           <p class="mode-note">The clock hit zero. Final score locked.</p>
           <div class="score-hero">${score.toLocaleString()}</div>
-          <div class="summary-grid">
+          <div class="summary-grid ta-summary">
             <div>Hostiles Destroyed: <strong>${kills}</strong></div>
             <div>Bosses Defeated: <strong>${this.runBossesDefeated}</strong></div>
-            <div>Waves Cleared: <strong>${Math.max(0, this.waveMgr.currentWave - 1)}</strong></div>
-            <div>Efficiency: <strong>${accuracyNote}</strong></div>
+            <div>Damage Dealt: <strong>${this.taDamageDealt.toLocaleString()}</strong></div>
+            <div>Damage Taken: <strong>${this.taDamageReceived.toLocaleString()}</strong></div>
+            <div>Best Combo: <strong>${this.taBestCombo}x</strong></div>
+            <div>Survival Time: <strong>${survival}s</strong></div>
             <div>Coins Earned: <strong>+${this.runCoinsEarned}</strong></div>
-            <div>Personal Best: <strong>${Math.max(record?.bestScore ?? 0, score).toLocaleString()}</strong></div>
+            <div>Efficiency: <strong>${accuracy}</strong></div>
+            <div>Personal Best: <strong>${Math.max(this.previousBestScore, score).toLocaleString()}</strong></div>
+          </div>
+          <div class="ta-kills">
+            <p class="ta-kills-title">HOSTILES BY TYPE</p>
+            ${killRows ? `<ul>${killRows}</ul>` : '<p class="muted-note">No hostiles destroyed.</p>'}
           </div>
           ${isRecord ? '<p class="mode-note mode-note-gold">NEW PERSONAL BEST</p>' : ''}
           <div class="modal-actions">${this.renderModeActions()}</div>
         </div>
       </div>`;
-    }
-
-    const finalSector = this.sector >= 5;
+    }    const finalSector = this.sector >= 5;
     return `<div class="overlay-modal">
       <div class="modal-card is-sectorclear">
         <h2>SECTOR ${this.sector} CLEAR</h2>
@@ -3793,6 +4034,13 @@ export class GameScene extends Phaser.Scene {
     }
     this.incomingAdventure = null;
     this.adventureCleared = false;
+    this.bossAbilityStep = 0;
+    this.taKills = {};
+    this.taDamageDealt = 0;
+    this.taDamageReceived = 0;
+    this.taCombo = 0;
+    this.taBestCombo = 0;
+    this.taComboMs = 0;
   }
 
   private saveAdventureCheckpoint(wave: number): void {
@@ -3851,10 +4099,10 @@ export class GameScene extends Phaser.Scene {
           4200,
           def.accent
         );
-      } else if (wave === 6) {
-        this.showChallengeBanner(def.story[1] ?? 'Hostiles closing.', 'Halfway to the sector boss.', 2600, def.accent);
-      } else if (wave === 10) {
-        this.showChallengeBanner(def.story[2] ?? 'The boss is close.', 'One wave left before the sector boss.', 2600, def.accent);
+      } else if (wave === Math.floor(ADVENTURE_WAVES_PER_SECTOR / 2)) {
+        this.showChallengeBanner(def.story[1] ?? 'Hostiles closing.', 'Halfway to the sector boss.', 2800, def.accent);
+      } else if (wave === ADVENTURE_WAVES_PER_SECTOR) {
+        this.showChallengeBanner(def.story[2] ?? 'The boss is close.', 'One wave left before the sector boss.', 2800, def.accent);
       }
     }
     if (wave > state.stats.highestWave) {
@@ -3881,15 +4129,7 @@ export class GameScene extends Phaser.Scene {
       slowAura: isAncient,
       extraPatterns: def.index >= 3 ? ['cross', 'burst'] : ['fan']
     });
-    boss.onPhaseChange = () => {
-      this.showChallengeBanner(
-        `${boss.displayName} • PHASE 2`,
-        'Its armor is cracked. It attacks faster now.',
-        3000,
-        def.accent
-      );
-      soundEngine.playBossWarning();
-    };
+    this.applyBossPhaseHook(boss);
     boss.onSpawnEscort = (x, y) => this.spawnSectorEscort(x, y, def.index);
     boss.onTeleport = (x, y) => {
       this.spawnBurst(x, y, 0x60a5fa, 14);
@@ -3909,6 +4149,14 @@ export class GameScene extends Phaser.Scene {
     this.bossGuardsAlive = 0;
     this.bossSpecials.clear();
     this.discoverBoss(base.id);
+    if (isAncient) {
+      const state = saveManager.getState();
+      if (!state.adventure.finalBossRevealed) {
+        state.adventure.finalBossRevealed = true;
+        saveManager.persist(state);
+      }
+    }
+    soundEngine.setModeForGame(this.mode);
     soundEngine.setMusicMode('boss');
     soundEngine.playBossWarning();
     this.showChallengeBanner(
@@ -4016,8 +4264,11 @@ export class GameScene extends Phaser.Scene {
       this.showChallengeBanner(`${boss.displayName} • ENRAGED`, 'Its attack rate doubles.', 2600, '#fb7185');
       soundEngine.playBossWarning();
     };
-    boss.onSpawnEscort = (x, y) => this.spawnBossEscort(x, y);
+    // Boss Rush is bosses-only: no escorts, no turrets, no normal hulls.
     this.boss = boss;
+    this.applyBossPhaseHook(boss);
+    this.bossSpecialTimerMs = 5200;
+    this.bossAbilityStep = 0;
     this.discoverBoss(info.cfg.id);
   }
 
@@ -4098,10 +4349,23 @@ export class GameScene extends Phaser.Scene {
     if (!rec) return;
     rec.runs += 1;
     rec.lastPlayedAt = Date.now();
-    if (this.runScore > rec.bestScore) rec.bestScore = this.runScore;
+    const finalScore = this.getScore();
+    if (finalScore > rec.bestScore) rec.bestScore = finalScore;
     const value = this.mode === 'bossRush' || this.mode === 'hardcore' ? this.waveMgr.currentWave : this.runScore;
     if (value > rec.bestValue) rec.bestValue = value;
     saveManager.persist(state);
+  }
+
+  /** Time Attack uses its own per-kill value with a live combo bonus. */
+  private awardKill(enemy: Enemy): void {
+    if (this.mode !== 'timeAttack') {
+      this.addScore(enemy.scoreValue);
+      return;
+    }
+    const variant = enemy.config.variant ?? 1;
+    const comboBonus = 1 + Math.min(this.taCombo, 20) * 0.04;
+    const points = Math.round(enemy.scoreValue * (0.9 + variant * 0.1) * comboBonus);
+    this.addScore(points);
   }
 
   private addScore(amount: number): void {

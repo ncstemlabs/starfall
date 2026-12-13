@@ -4,6 +4,7 @@ import { ABILITIES } from '../data/abilities';
 import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements';
 import { BOSSES } from '../data/bosses';
 import { COSMETICS } from '../data/cosmetics';
+import { BULLET_TINTS, getBulletTint } from '../data/bulletTints';
 import { getDailyForDate, msUntilNextDay } from '../data/dailies';
 import { ENEMY_LIST } from '../data/enemies';
 import { PROJECTILES } from '../data/projectiles';
@@ -12,7 +13,7 @@ import { UPGRADES, getUpgradeCost } from '../data/upgrades';
 import { getMasteryLevel, getMasteryProgress, getMasteryTitle, MASTERY_REWARDS } from '../progression/mastery';
 import { saveManager } from '../storage/saveManager';
 import { MODES, getModeDef } from '../data/modes';
-import { ADVENTURE_SECTORS, getSectorDef } from '../data/adventure';
+import { ADVENTURE_SECTORS, ADVENTURE_WAVES_PER_SECTOR, getSectorDef, sectorBossName } from '../data/adventure';
 import { CODEX_ENTRIES } from '../data/codex';
 import { CodexPanel } from './CodexPanel';
 import {
@@ -110,7 +111,8 @@ export class HubController {
         if (entry.kind === 'boss') return live.discoveredBosses.includes(entry.id);
         if (entry.kind === 'turret') return live.discoveredTurrets.includes(entry.id);
         return live.discoveredEnemies.includes(entry.id);
-      }
+      },
+      isFinalBossRevealed: () => saveManager.getState().adventure.finalBossRevealed
     });
     this.trainingDraft = {
       spawnEnemies: true,
@@ -345,7 +347,7 @@ export class HubController {
     const adv = state.adventure;
     const advLabel = adv.completed
       ? 'CAMPAIGN COMPLETE'
-      : `SECTOR ${adv.sector}/5 • ${adv.wave > 10 ? 'BOSS' : `WAVE ${adv.wave}`}`;
+      : `SECTOR ${adv.sector}/5 • ${adv.wave > ADVENTURE_WAVES_PER_SECTOR ? 'BOSS' : `WAVE ${adv.wave}/${ADVENTURE_WAVES_PER_SECTOR}`}`;
     const powerCount = state.equippedAbilities.length;
     const codexFound = new Set([
       ...state.discoveredEnemies,
@@ -385,6 +387,12 @@ export class HubController {
         <section class="arcade-title-hero">
           <h1 class="game-title">STARFALL</h1>
           <div class="arcade-subtitle">DEFEND THE LAST FRONTIER.</div>
+          ${(() => {
+            const art = this.getShipPreviewDataUrl?.(state.selectedShipId, state.selectedCosmeticId) ?? null;
+            return art
+              ? `<div class="hub-hero-ship" aria-label="${ship.name} on the hangar pad"><img src="${art}" alt="${ship.name}" /><span class="hub-hero-ring"></span><span class="hub-hero-label">${ship.name}</span></div>`
+              : '';
+          })()}
         </section>
 
         <section class="hub-command">
@@ -786,7 +794,36 @@ export class HubController {
       `;
     }).join('');
 
-    return `<section class="scroll-pane shop-grid">${html}</section>`;
+    const tints = saveManager.getState();
+    const tintCards = BULLET_TINTS.map((tint) => {
+      const owned = tints.unlockedBulletTints.includes(tint.id);
+      const equipped = tints.selectedBulletTint === tint.id;
+      const waveMet = !tint.unlockWave || tints.stats.highestWave >= tint.unlockWave;
+      const canBuy = !owned && waveMet && tints.coins >= tint.cost;
+      const action = equipped
+        ? '<button class="item-btn selected-btn" disabled>EQUIPPED</button>'
+        : owned
+        ? `<button class="item-btn select-btn" data-select-tint="${tint.id}">EQUIP</button>`
+        : `<button class="item-btn purchase-btn" data-buy-tint="${tint.id}" ${canBuy ? '' : 'disabled'}><span class="mini-coin"></span><span>${tint.cost} • BUY</span></button>`;
+      return `<article class="shop-card tint-card ${equipped ? 'state-selected' : owned ? 'state-unlocked' : 'state-locked-poor'}" style="--card-accent:${tint.color ?? '#94a3b8'}">
+        <div class="shop-card-top">
+          <div class="ability-card-head">
+            <span class="tint-swatch" style="--tint:${tint.color ?? '#38bdf8'}"></span>
+            <div><h3>${tint.name}</h3><span class="role-badge">BULLET COLOUR</span></div>
+          </div>
+          <span class="status-tag">${equipped ? 'EQUIPPED' : owned ? 'OWNED' : 'LOCKED'}</span>
+        </div>
+        <p class="card-desc">${tint.description}${tint.unlockWave && !waveMet ? ` Unlocks at wave ${tint.unlockWave}.` : ''}</p>
+        <div class="shop-card-footer">${action}</div>
+      </article>`;
+    }).join('');
+
+    return `<section class="scroll-pane shop-grid">${html}</section>
+      <section class="scroll-pane shop-subsection">
+        <h3 class="shop-subtitle">BULLET COLOUR</h3>
+        <p class="muted-text">Cosmetic only. Damage, speed and hitboxes never change.</p>
+        <div class="shop-grid">${tintCards}</div>
+      </section>`;
   }
 
   private renderCosmetics(): string {
@@ -1356,7 +1393,7 @@ export class HubController {
       const adv = state.adventure;
       return adv.completed
         ? 'CAMPAIGN COMPLETE'
-        : `SECTOR ${adv.sector}/5 • ${adv.wave > 10 ? 'BOSS' : `WAVE ${adv.wave}`}`;
+        : `SECTOR ${adv.sector}/5 • ${adv.wave > ADVENTURE_WAVES_PER_SECTOR ? 'BOSS' : `WAVE ${adv.wave}/${ADVENTURE_WAVES_PER_SECTOR}`}`;
     }
     if (id === 'timeAttack') return `BEST ${(rec?.bestScore ?? 0).toLocaleString()} PTS • ${rec?.runs ?? 0} RUNS`;
     if (id === 'bossRush') return `BEST WAVE ${rec?.bestValue ?? 0} • ${rec?.runs ?? 0} RUNS`;
@@ -1387,8 +1424,11 @@ export class HubController {
   }
 
   private renderCampaignMap(): string {
-    const adv = saveManager.getState().adventure;
+    const state = saveManager.getState();
+    const adv = state.adventure;
     const inspected = getSectorDef(this.prepSector);
+    const inspectedDone = adv.completed || inspected.index < adv.sector;
+    const inspectedCurrent = !adv.completed && inspected.index === adv.sector;
     const nodes = ADVENTURE_SECTORS.map((sector) => {
       const done = adv.completed || sector.index < adv.sector;
       const current = !adv.completed && sector.index === adv.sector;
@@ -1408,10 +1448,14 @@ export class HubController {
           <strong>${inspected.name}</strong>
           <span>SECTOR ${inspected.index} • ${inspected.mission}</span>
         </div>
+        <div class="campaign-progress">
+          <span>${inspectedDone ? 'SECTOR CLEARED' : inspectedCurrent ? `WAVE ${Math.min(adv.wave, ADVENTURE_WAVES_PER_SECTOR)} / ${ADVENTURE_WAVES_PER_SECTOR}` : 'LOCKED'}</span>
+          <div class="campaign-bar"><i style="width:${inspectedDone ? 100 : inspectedCurrent ? Math.min(100, Math.round((Math.min(adv.wave, ADVENTURE_WAVES_PER_SECTOR) / ADVENTURE_WAVES_PER_SECTOR) * 100)) : 0}%"></i></div>
+        </div>
         <p>${inspected.briefing}</p>
         <div class="campaign-boss">
           <span class="status-tag">BOSS</span>
-          <strong>${inspected.bossName}</strong>
+          <strong>${sectorBossName(inspected.index, state.adventure.finalBossRevealed)}</strong>
           <em>${inspected.bossAbility}</em>
           <p>${inspected.bossIntel}</p>
         </div>
@@ -1745,6 +1789,39 @@ export class HubController {
         evaluateAchievements(state);
         saveManager.persist(state);
         soundEngine.playPurchase();
+        this.render();
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-buy-tint]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.buyTint;
+        const tint = id ? getBulletTint(id) : null;
+        if (!tint) return;
+        const state = saveManager.getState();
+        if (state.unlockedBulletTints.includes(tint.id)) return;
+        if (tint.unlockWave && state.stats.highestWave < tint.unlockWave) return;
+        if (state.coins < tint.cost) return;
+        state.coins -= tint.cost;
+        state.unlockedBulletTints.push(tint.id);
+        state.selectedBulletTint = tint.id;
+        saveManager.persist(state);
+        soundEngine.playPurchase();
+        this.render();
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-select-tint]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.selectTint;
+        if (!id) return;
+        const state = saveManager.getState();
+        if (!state.unlockedBulletTints.includes(id)) return;
+        state.selectedBulletTint = id;
+        saveManager.persist(state);
+        soundEngine.playClick();
         this.render();
       };
     });

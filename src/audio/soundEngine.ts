@@ -1,6 +1,15 @@
 import { GameSettings } from '../types/game';
 
-export type MusicMode = 'none' | 'hub' | 'combat' | 'boss';
+export type MusicMode = 'none' | 'hub' | 'combat' | 'boss' | 'hardcore' | 'hardcoreBoss';
+
+/** The mode the player is currently in. Hardcore always gets intense tracks. */
+export type GameModeId =
+  | 'classic'
+  | 'timeAttack'
+  | 'bossRush'
+  | 'adventure'
+  | 'hardcore'
+  | 'training';
 
 // Helper note frequencies (Hz)
 function clamp01(v: number): number {
@@ -13,7 +22,8 @@ const N = {
   E2: 82.41, F2: 87.31, G2: 98.0, Gs2: 103.83, A2: 110.0, Bb2: 116.54, B2: 123.47,
   C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.0, Gs3: 207.65, A3: 220.0, Bb3: 233.08, B3: 246.94,
   C4: 261.63, D4: 293.66, Ds4: 311.13, E4: 329.63, F4: 349.23, G4: 392.0, Gs4: 415.3, A4: 440.0, Bb4: 466.16, B4: 493.88,
-  C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0
+  C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0,
+  Bb5: 932.33, B5: 987.77
 } as const;
 
 // Catchy upbeat 90s arcade space-shooter combat pattern (32 steps @ 165ms)
@@ -54,6 +64,208 @@ const BOSS_BASS: number[] = [
   N.F2, N.F2, N.F3, N.E2, N.D3, N.B2, N.Gs2, N.E2
 ];
 
+// Second regular track: slower, moodier D-minor cruise (32 steps @ 150ms)
+const COMBAT_B_LEAD: number[] = [
+  N.D5, N._, N.F5, N.A5, N.G5, N.F5, N.E5, N._,
+  N.D5, N._, N.A4, N.D5, N.F5, N.E5, N.C5, N._,
+  N.Bb4, N._, N.D5, N.F5, N.A5, N.G5, N.F5, N.E5,
+  N.D5, N.C5, N.A4, N.F4, N.D4, N._, N.A4, N._
+];
+const COMBAT_B_BASS: number[] = [
+  N.D3, N.D3, N.A2, N.D3, N.Bb2, N.Bb2, N.F2, N.Bb2,
+  N.C3, N.C3, N.G2, N.C3, N.A2, N.A2, N.E2, N.A2,
+  N.Bb2, N.Bb2, N.F2, N.Bb2, N.C3, N.C3, N.G2, N.C3,
+  N.D3, N.D3, N.A2, N.D3, N.A2, N.E2, N.A2, N.D3
+];
+
+// Third regular track: fast E-minor chase (32 steps @ 176ms)
+const COMBAT_C_LEAD: number[] = [
+  N.E5, N.G5, N.B5, N.A5, N.G5, N.E5, N.D5, N.E5,
+  N.G5, N.B5, N.D5, N.C5, N.B4, N.G4, N.A4, N.B4,
+  N.E5, N.G5, N.B5, N.E5, N.D5, N.C5, N.B4, N.A4,
+  N.G4, N.A4, N.B4, N.D5, N.E5, N.G5, N.E5, N._
+];
+const COMBAT_C_BASS: number[] = [
+  N.E2, N.E3, N.B2, N.E3, N.C3, N.C3, N.G2, N.C3,
+  N.D3, N.D3, N.A2, N.D3, N.B2, N.B2, N.G2, N.B2,
+  N.E2, N.E3, N.B2, N.E3, N.C3, N.C3, N.G2, N.C3,
+  N.A2, N.A2, N.E2, N.A2, N.B2, N.B2, N.E2, N.B2
+];
+
+// Hardcore combat A: relentless E-Phrygian alarm (32 steps @ 122ms)
+const HARDCORE_LEAD: number[] = [
+  N.E5, N.E5, N.F5, N.E5, N.G5, N.F5, N.E5, N.C5,
+  N.E5, N.E5, N.F5, N.G5, N.A5, N.G5, N.F5, N.E5,
+  N.E5, N.F5, N.E5, N.D5, N.C5, N.D5, N.E5, N.F5,
+  N.G5, N.F5, N.E5, N.C5, N.B4, N.Gs4, N.E4, N.B4
+];
+const HARDCORE_BASS: number[] = [
+  N.E2, N.E2, N.F2, N.E2, N.E2, N.E2, N.G2, N.E2,
+  N.E2, N.E2, N.F2, N.E2, N.C3, N.C3, N.B2, N.E2,
+  N.E2, N.E2, N.F2, N.E2, N.E2, N.E2, N.G2, N.E2,
+  N.D3, N.D3, N.C3, N.B2, N.A2, N.Gs2, N.E2, N.B2
+];
+
+// Hardcore combat B: slower siege groove with a tritone sting (32 steps @ 140ms)
+const HARDCORE_B_LEAD: number[] = [
+  N.D5, N._, N.D5, N.Bb4, N.D5, N.F5, N.E5, N.D5,
+  N.Bb4, N._, N.A4, N.Bb4, N.D5, N.E5, N.F5, N._,
+  N.D5, N.Bb4, N.D5, N.F5, N.A5, N.Bb5, N.A5, N.F5,
+  N.E5, N.D5, N.Bb4, N.A4, N.F4, N.E4, N.D4, N._
+];
+const HARDCORE_B_BASS: number[] = [
+  N.D3, N.D3, N.D3, N.Bb2, N.D3, N.D3, N.F2, N.D3,
+  N.Bb2, N.Bb2, N.Bb2, N.F2, N.Bb2, N.Bb2, N.D3, N.Bb2,
+  N.D3, N.D3, N.D3, N.Bb2, N.D3, N.D3, N.F2, N.D3,
+  N.G2, N.G2, N.F2, N.F2, N.E2, N.Bb2, N.D3, N.A2
+];
+
+// Hardcore boss: fastest, most dissonant track in the game (32 steps @ 112ms)
+const HARDCORE_BOSS_LEAD: number[] = [
+  N.E5, N.F5, N.E5, N.Bb4, N.E5, N.F5, N.G5, N.F5,
+  N.E5, N.Bb4, N.A4, N.Gs4, N.A4, N.Bb4, N.B4, N.C5,
+  N.E5, N.F5, N.E5, N.Bb4, N.E5, N.G5, N.A5, N.G5,
+  N.F5, N.E5, N.Bb4, N.A4, N.Gs4, N.E4, N.B4, N.E5
+];
+const HARDCORE_BOSS_BASS: number[] = [
+  N.E2, N.E2, N.Bb2, N.E2, N.E2, N.E2, N.F2, N.E2,
+  N.E2, N.Bb2, N.A2, N.Gs2, N.A2, N.Bb2, N.B2, N.E2,
+  N.E2, N.E2, N.Bb2, N.E2, N.E2, N.E2, N.G2, N.E2,
+  N.F2, N.E2, N.Bb2, N.A2, N.Gs2, N.E2, N.B2, N.E2
+];
+
+interface MusicTrackDef {
+  name: string;
+  intervalMs: number;
+  lead: number[];
+  bass: number[];
+  leadType: OscillatorType;
+  bassType: OscillatorType;
+  leadGain: number;
+  bassGain: number;
+  drums: 'none' | 'soft' | 'combat' | 'hard' | 'brutal';
+  harmony: boolean;
+}
+
+const TRACK_HUB: MusicTrackDef = {
+  name: 'ORBITAL HANGAR',
+  intervalMs: 230,
+  lead: HUB_LEAD,
+  bass: HUB_BASS,
+  leadType: 'triangle',
+  bassType: 'sine',
+  leadGain: 0.048,
+  bassGain: 0.065,
+  drums: 'none',
+  harmony: false
+};
+
+const TRACK_COMBAT_A: MusicTrackDef = {
+  name: 'STARFALL RUN',
+  intervalMs: 165,
+  lead: COMBAT_LEAD,
+  bass: COMBAT_BASS,
+  leadType: 'square',
+  bassType: 'triangle',
+  leadGain: 0.048,
+  bassGain: 0.075,
+  drums: 'combat',
+  harmony: true
+};
+
+const TRACK_COMBAT_B: MusicTrackDef = {
+  name: 'ION DRIFT',
+  intervalMs: 150,
+  lead: COMBAT_B_LEAD,
+  bass: COMBAT_B_BASS,
+  leadType: 'square',
+  bassType: 'triangle',
+  leadGain: 0.046,
+  bassGain: 0.072,
+  drums: 'combat',
+  harmony: true
+};
+
+const TRACK_COMBAT_C: MusicTrackDef = {
+  name: 'ORBITAL RUSH',
+  intervalMs: 176,
+  lead: COMBAT_C_LEAD,
+  bass: COMBAT_C_BASS,
+  leadType: 'sawtooth',
+  bassType: 'square',
+  leadGain: 0.038,
+  bassGain: 0.066,
+  drums: 'combat',
+  harmony: true
+};
+
+const TRACK_BOSS: MusicTrackDef = {
+  name: 'DREADNOUGHT',
+  intervalMs: 132,
+  lead: BOSS_LEAD,
+  bass: BOSS_BASS,
+  leadType: 'sawtooth',
+  bassType: 'square',
+  leadGain: 0.055,
+  bassGain: 0.068,
+  drums: 'hard',
+  harmony: true
+};
+
+const TRACK_HARDCORE_A: MusicTrackDef = {
+  name: 'RED ALERT',
+  intervalMs: 122,
+  lead: HARDCORE_LEAD,
+  bass: HARDCORE_BASS,
+  leadType: 'sawtooth',
+  bassType: 'square',
+  leadGain: 0.052,
+  bassGain: 0.072,
+  drums: 'brutal',
+  harmony: true
+};
+
+const TRACK_HARDCORE_B: MusicTrackDef = {
+  name: 'SIEGE ENGINE',
+  intervalMs: 140,
+  lead: HARDCORE_B_LEAD,
+  bass: HARDCORE_B_BASS,
+  leadType: 'sawtooth',
+  bassType: 'square',
+  leadGain: 0.05,
+  bassGain: 0.074,
+  drums: 'hard',
+  harmony: true
+};
+
+const TRACK_HARDCORE_BOSS: MusicTrackDef = {
+  name: 'TERMINAL COUNTDOWN',
+  intervalMs: 112,
+  lead: HARDCORE_BOSS_LEAD,
+  bass: HARDCORE_BOSS_BASS,
+  leadType: 'sawtooth',
+  bassType: 'square',
+  leadGain: 0.054,
+  bassGain: 0.07,
+  drums: 'brutal',
+  harmony: true
+};
+
+const HUB_TRACKS: MusicTrackDef[] = [TRACK_HUB];
+const REGULAR_TRACKS: MusicTrackDef[] = [TRACK_COMBAT_A, TRACK_COMBAT_B, TRACK_COMBAT_C];
+const HARDCORE_TRACKS: MusicTrackDef[] = [TRACK_HARDCORE_A, TRACK_HARDCORE_B];
+const BOSS_TRACKS: MusicTrackDef[] = [TRACK_BOSS];
+const HARDCORE_BOSS_TRACKS: MusicTrackDef[] = [TRACK_HARDCORE_BOSS];
+
+interface ActiveTrack {
+  def: MusicTrackDef;
+  gain: GainNode;
+  timer: number;
+  step: number;
+  loops: number;
+  stopTimer: number | null;
+}
+
 /** Ceiling for the music bus so a full music slider stays comfortable. */
 const MUSIC_BUS_MAX = 0.62;
 const FADE_STEP_SEC = 0.012;
@@ -73,15 +285,15 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private settings: GameSettings | null = null;
   private musicMode: MusicMode = 'none';
-  private musicTimer: number | null = null;
-  private musicSwitchTimer: number | null = null;
+  private gameModeId: GameModeId = 'classic';
   private musicBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private masterBus: GainNode | null = null;
-  /** Extra ramp applied on top of the music bus while switching tracks. */
-  private musicTrackGain: GainNode | null = null;
+  /** Tracks currently fading in or playing. At most two exist mid-crossfade. */
+  private activeTracks: ActiveTrack[] = [];
+  private rotationTimer: number | null = null;
+  private rotationCursor = 0;
   private musicPaused = false;
-  private stepIndex = 0;
   private listenersInstalled = false;
 
   // Cached noise buffers to avoid allocating large AudioBuffers on mobile during bursts
@@ -103,18 +315,14 @@ class SoundEngine {
     this.applyVolumes();
 
     if (!settings.musicEnabled) {
-      // Keep the mode so the track resumes at the same place when re-enabled.
-      this.stopMusicLoop();
+      // Keep the mode so the right track resumes when music is enabled again.
+      this.stopAllTracks(0.2);
       this.applyMusicLevel();
       return;
     }
 
-    if (this.musicMode !== 'none' && !this.musicPaused && this.musicTimer === null) {
-      if (this.musicSwitchTimer !== null) {
-        window.clearTimeout(this.musicSwitchTimer);
-        this.musicSwitchTimer = null;
-      }
-      this.startMusicLoop(this.musicMode);
+    if (this.musicMode !== 'none' && !this.musicPaused && this.activeTracks.length === 0) {
+      this.beginModeTracks(this.musicMode);
     }
     this.applyMusicLevel();
     void hadSettings;
@@ -141,7 +349,7 @@ class SoundEngine {
   public getVolumeSnapshot(): { master: number; music: number; sfx: number } {
     return {
       master: this.masterBus?.gain.value ?? 0,
-      music: (this.musicBus?.gain.value ?? 0) * MUSIC_BUS_MAX,
+      music: this.musicBus?.gain.value ?? 0,
       sfx: this.sfxBus?.gain.value ?? 0
     };
   }
@@ -153,8 +361,8 @@ class SoundEngine {
       if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
         this.ctx.resume().catch(() => {});
       }
-      if (this.settings?.musicEnabled && this.musicMode !== 'none' && this.musicTimer === null) {
-        this.startMusicLoop(this.musicMode);
+      if (this.settings?.musicEnabled && this.musicMode !== 'none' && this.activeTracks.length === 0) {
+        this.beginModeTracks(this.musicMode);
       }
     };
     for (const evt of ['pointerdown', 'touchstart', 'keydown'] as const) {
@@ -298,7 +506,7 @@ class SoundEngine {
 
   private getMusicOutput(): AudioNode | null {
     if (!this.ctx) return null;
-    return this.musicTrackGain ?? this.musicBus ?? this.ctx.destination;
+    return this.musicBus ?? this.ctx.destination;
   }
 
   /**
@@ -315,45 +523,254 @@ class SoundEngine {
     this.musicBus.gain.setTargetAtTime(level, ctx.currentTime, 0.08);
   }
 
-  private fadeMusicBus(target: number, durationSec: number): void {
-    const ctx = this.ctx;
-    if (!ctx || !this.musicBus || !this.settings) return;
-    const level = target * clamp01(this.settings.musicVolume) * MUSIC_BUS_MAX;
-    void durationSec;
-    this.musicBus.gain.setTargetAtTime(Math.max(0, level), ctx.currentTime, 0.08);
-  }
 
+
+  /**
+   * Music entry point used by every screen. Regular gameplay rotates through
+   * three tracks; hardcore swaps the whole set for intense tracks; bosses use a
+   * dedicated track with a long crossfade.
+   */
   public setMusicMode(mode: MusicMode): void {
-    if (this.musicMode === mode && (this.musicTimer !== null || mode === 'none')) return;
-    this.musicMode = mode;
-    this.stepIndex = 0;
-
-    if (this.musicSwitchTimer !== null) {
-      window.clearTimeout(this.musicSwitchTimer);
-      this.musicSwitchTimer = null;
+    if (this.musicMode === mode) {
+      if (mode === 'none') {
+        this.stopAllTracks(0.2);
+      } else if (this.activeTracks.length === 0 && this.settings?.musicEnabled) {
+        this.beginModeTracks(mode);
+      } else {
+        // A game-mode change can require a different set under the same label.
+        this.ensureTrackSet(mode);
+      }
+      return;
     }
-    this.cancelTrackGain();
 
-    // One track at a time: stop the old loop before any new loop can start.
-    this.stopMusicLoop();
-    this.fadeMusicBus(0, 0.18);
-
-    if (mode === 'none' || !this.settings?.musicEnabled) return;
-
-    this.musicSwitchTimer = window.setTimeout(() => {
-      this.musicSwitchTimer = null;
-      if (this.musicMode !== mode) return;
-      if (this.musicTimer !== null) return;
-      this.startMusicLoop(mode);
+    this.musicMode = mode;
+    if (mode === 'none') {
+      this.stopAllTracks(0.25);
       this.applyMusicLevel();
-      if (mode === 'boss') this.playBossIntro();
-    }, 190);
+      return;
+    }
+    if (!this.settings?.musicEnabled) {
+      this.stopAllTracks(0.2);
+      return;
+    }
+    this.beginModeTracks(mode);
   }
 
-  private cancelTrackGain(): void {
-    if (this.musicTrackGain) {
-      this.musicTrackGain.disconnect();
-      this.musicTrackGain = null;
+  /** Tells the engine which game mode is running so hardcore keeps hard music. */
+  public setModeForGame(mode: GameModeId): void {
+    if (this.gameModeId === mode) return;
+    this.gameModeId = mode;
+    if (this.musicMode === 'combat' || this.musicMode === 'boss') {
+      // Re-evaluate the set without restarting a track that is already correct.
+      this.ensureTrackSet(this.musicMode);
+    }
+  }
+
+  /** Name of the audible track, for the settings screen and tests. */
+  public getCurrentTrackName(): string {
+    const track = this.activeTracks[this.activeTracks.length - 1];
+    return track ? track.def.name : 'NONE';
+  }
+
+  private get isHardcore(): boolean {
+    return this.gameModeId === 'hardcore';
+  }
+
+  private tracksForMode(mode: MusicMode): MusicTrackDef[] {
+    if (mode === 'hub') return HUB_TRACKS;
+    if (mode === 'boss') return this.isHardcore ? HARDCORE_BOSS_TRACKS : BOSS_TRACKS;
+    if (mode === 'hardcoreBoss') return HARDCORE_BOSS_TRACKS;
+    if (mode === 'hardcore') return HARDCORE_TRACKS;
+    if (mode === 'combat') return this.isHardcore ? HARDCORE_TRACKS : REGULAR_TRACKS;
+    return [];
+  }
+
+  private pickTrack(list: MusicTrackDef[], avoidName?: string): MusicTrackDef {
+    if (list.length === 1) return list[0];
+    for (let i = 0; i < list.length; i++) {
+      const candidate = list[(this.rotationCursor + i) % list.length];
+      if (candidate.name !== avoidName) {
+        this.rotationCursor = (this.rotationCursor + i + 1) % list.length;
+        return candidate;
+      }
+    }
+    return list[0];
+  }
+
+  /** Starts the right track set for a mode, crossfading from whatever plays. */
+  private beginModeTracks(mode: MusicMode): void {
+    const list = this.tracksForMode(mode);
+    if (list.length === 0) {
+      this.stopAllTracks(0.2);
+      return;
+    }
+    const current = this.activeTracks[this.activeTracks.length - 1]?.def;
+    if (current && list.some((t) => t.name === current.name)) {
+      this.applyMusicLevel();
+      return;
+    }
+    const boss = mode === 'boss' || mode === 'hardcoreBoss';
+    const next = this.pickTrack(list, current?.name);
+    this.crossfadeTo(next, boss ? 1.2 : 0.9);
+    if (boss) this.playBossIntro();
+    this.scheduleRotation();
+  }
+
+  /** Switches set only when the current track is not part of the wanted set. */
+  private ensureTrackSet(mode: MusicMode): void {
+    const list = this.tracksForMode(mode);
+    if (list.length === 0) return;
+    const current = this.activeTracks[this.activeTracks.length - 1]?.def;
+    if (current && list.some((t) => t.name === current.name)) return;
+    this.beginModeTracks(mode);
+  }
+
+  /** Rotates regular gameplay music every ~50s, never repeating the last track. */
+  private scheduleRotation(): void {
+    if (this.rotationTimer !== null) {
+      window.clearTimeout(this.rotationTimer);
+      this.rotationTimer = null;
+    }
+    if (this.musicMode !== 'combat' && this.musicMode !== 'hardcore') return;
+    const delay = 50000 + Math.floor(Math.random() * 6000);
+    this.rotationTimer = window.setTimeout(() => {
+      this.rotationTimer = null;
+      if (this.musicMode !== 'combat' && this.musicMode !== 'hardcore') return;
+      if (!this.settings?.musicEnabled) return;
+      if (this.musicPaused) {
+        // Hold the rotation while paused so resuming continues the same groove.
+        this.scheduleRotation();
+        return;
+      }
+      const list = this.tracksForMode(this.musicMode);
+      const current = this.activeTracks[this.activeTracks.length - 1]?.def;
+      const next = this.pickTrack(list, current?.name);
+      this.crossfadeTo(next, 1.0);
+      this.scheduleRotation();
+    }, delay);
+  }
+
+  private crossfadeTo(def: MusicTrackDef, fadeSec: number): void {
+    const outgoing = this.activeTracks.slice();
+    for (const track of outgoing) {
+      if (track.def.name !== def.name) this.stopTrack(track, fadeSec);
+    }
+    const existing = this.activeTracks.find((t) => t.def.name === def.name);
+    if (existing) return;
+    this.startTrack(def, fadeSec);
+  }
+
+  private startTrack(def: MusicTrackDef, fadeSec: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.musicBus) return;
+    const gain = ctx.createGain();
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.connect(this.musicBus);
+    gain.gain.setTargetAtTime(1, now, Math.max(0.08, fadeSec / 3));
+
+    const track: ActiveTrack = {
+      def,
+      gain,
+      timer: 0,
+      step: 0,
+      loops: 0,
+      stopTimer: null
+    };
+    track.timer = window.setInterval(() => this.tickTrack(track), def.intervalMs);
+    this.activeTracks.push(track);
+  }
+
+  private stopTrack(track: ActiveTrack, fadeSec: number): void {
+    if (track.stopTimer !== null) return;
+    if (track.timer) {
+      window.clearInterval(track.timer);
+      track.timer = 0;
+    }
+    const ctx = this.ctx;
+    const index = this.activeTracks.indexOf(track);
+    if (index >= 0) this.activeTracks.splice(index, 1);
+    if (!ctx) {
+      try {
+        track.gain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      return;
+    }
+    track.gain.gain.setTargetAtTime(0.0001, ctx.currentTime, Math.max(0.06, fadeSec / 3));
+    track.stopTimer = window.setTimeout(
+      () => {
+        try {
+          track.gain.disconnect();
+        } catch {
+          /* already disconnected */
+        }
+        track.stopTimer = null;
+      },
+      Math.max(120, fadeSec * 1000 + 220)
+    );
+  }
+
+  private stopAllTracks(fadeSec: number): void {
+    if (this.rotationTimer !== null) {
+      window.clearTimeout(this.rotationTimer);
+      this.rotationTimer = null;
+    }
+    for (const track of this.activeTracks.slice()) this.stopTrack(track, fadeSec);
+  }
+
+  /** Plays one step of a track into its own crossfade gain. */
+  private tickTrack(track: ActiveTrack): void {
+    if (this.musicPaused || !this.settings?.musicEnabled) return;
+    if (this.musicMode === 'none') return;
+    const vol = this.getMusicGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+
+    const def = track.def;
+    const step = track.step % def.lead.length;
+    if (step === 0 && track.step > 0) track.loops += 1;
+    track.step += 1;
+
+    const out = track.gain;
+    const durSec = (def.intervalMs / 1000) * 0.92;
+    const lead = def.lead[step];
+    const bass = def.bass[step];
+    const varLoop = track.loops % 2 === 1;
+
+    if (lead > 0) {
+      this.playMusicVoice(ctx, def.leadType, lead, vol * def.leadGain, durSec, out);
+      if (def.harmony && varLoop && step % 2 === 0) {
+        this.playMusicVoice(ctx, def.bassType, lead * 1.5, vol * def.leadGain * 0.42, durSec * 0.8, out);
+      }
+    }
+    if (bass > 0) {
+      this.playMusicVoice(ctx, def.bassType, bass, vol * def.bassGain, durSec * 0.9, out);
+    }
+
+    switch (def.drums) {
+      case 'combat':
+        if (step % 4 === 0) this.playMusicKick(ctx, vol * 0.085, out);
+        else if (step % 4 === 2) this.playMusicSnare(ctx, vol * 0.048, out, 1600);
+        else if (step % 2 === 1) this.playMusicSnare(ctx, vol * 0.018, out, 4200);
+        break;
+      case 'hard':
+        if (step % 2 === 0) this.playMusicKick(ctx, vol * 0.1, out);
+        if (step % 4 === 2) this.playMusicSnare(ctx, vol * 0.07, out, 950);
+        else if (step % 2 === 1) this.playMusicSnare(ctx, vol * 0.03, out, 3400);
+        break;
+      case 'brutal':
+        if (step % 2 === 0) this.playMusicKick(ctx, vol * 0.105, out);
+        if (step % 4 === 0) this.playMusicSnare(ctx, vol * 0.075, out, 1100);
+        if (step % 4 === 3) this.playMusicSnare(ctx, vol * 0.045, out, 3000);
+        break;
+      case 'soft':
+        if (step % 8 === 0) this.playMusicKick(ctx, vol * 0.05, out);
+        break;
+      default:
+        break;
     }
   }
 
@@ -362,7 +779,8 @@ class SoundEngine {
     type: OscillatorType,
     freq: number,
     gainPeak: number,
-    durSec: number
+    durSec: number,
+    target: AudioNode
   ): void {
     if (freq <= 0 || gainPeak <= 0.0005) return;
     const now = ctx.currentTime;
@@ -374,7 +792,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
     osc.connect(gain);
-    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    gain.connect(target);
     osc.onended = () => {
       osc.disconnect();
       gain.disconnect();
@@ -383,7 +801,7 @@ class SoundEngine {
     osc.stop(now + durSec + 0.01);
   }
 
-  private playMusicKick(ctx: AudioContext, gainPeak: number): void {
+  private playMusicKick(ctx: AudioContext, gainPeak: number, target: AudioNode): void {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -393,7 +811,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(gainPeak, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
     osc.connect(gain);
-    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    gain.connect(target);
     osc.onended = () => {
       osc.disconnect();
       gain.disconnect();
@@ -402,7 +820,12 @@ class SoundEngine {
     osc.stop(now + 0.1);
   }
 
-  private playMusicSnare(ctx: AudioContext, gainPeak: number, highpassHz = 1200): void {
+  private playMusicSnare(
+    ctx: AudioContext,
+    gainPeak: number,
+    target: AudioNode,
+    highpassHz = 1200
+  ): void {
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.getSnareBuffer(ctx);
@@ -414,79 +837,13 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.getMusicOutput() ?? ctx.destination);
+    gain.connect(target);
     src.onended = () => {
       src.disconnect();
       filter.disconnect();
       gain.disconnect();
     };
     src.start(now);
-  }
-
-  private startMusicLoop(mode: MusicMode): void {
-    if (this.musicTimer !== null) return;
-    const intervalMs = mode === 'boss' ? 132 : mode === 'combat' ? 165 : 230;
-    const durSec = (intervalMs / 1000) * 0.92;
-
-    this.musicTimer = window.setInterval(() => {
-      if (this.musicMode !== mode) {
-        this.stopMusicLoop();
-        return;
-      }
-      const vol = this.getMusicGain();
-      if (vol <= 0.001) return;
-      const ctx = this.getRunningContext();
-      if (!ctx) return;
-
-      const step = this.stepIndex++;
-
-      if (mode === 'boss') {
-        const lead = BOSS_LEAD[step % BOSS_LEAD.length];
-        const bass = BOSS_BASS[step % BOSS_BASS.length];
-        // Aggressive sawtooth lead + power-fifth harmony on accents
-        this.playMusicVoice(ctx, 'sawtooth', lead, vol * 0.055, durSec);
-        if (step % 4 === 0 && lead > 0) {
-          this.playMusicVoice(ctx, 'square', lead * 0.749, vol * 0.028, durSec * 0.85);
-        }
-        // Galloping sub bass
-        this.playMusicVoice(ctx, 'square', bass, vol * 0.068, durSec * 0.85);
-        // Intense double-time drums
-        if (step % 2 === 0) {
-          this.playMusicKick(ctx, vol * 0.11);
-        }
-        if (step % 4 === 2) {
-          this.playMusicSnare(ctx, vol * 0.075, 950);
-        } else if (step % 2 === 1) {
-          this.playMusicSnare(ctx, vol * 0.028, 3600);
-        }
-      } else if (mode === 'combat') {
-        const lead = COMBAT_LEAD[step % COMBAT_LEAD.length];
-        const bass = COMBAT_BASS[step % COMBAT_BASS.length];
-        // Fun bouncy 16-bit square melody + triangle bassline
-        this.playMusicVoice(ctx, 'square', lead, vol * 0.048, durSec);
-        this.playMusicVoice(ctx, 'triangle', bass, vol * 0.075, durSec * 0.9);
-        // Crisp upbeat arcade groove
-        if (step % 4 === 0) {
-          this.playMusicKick(ctx, vol * 0.085);
-        } else if (step % 4 === 2) {
-          this.playMusicSnare(ctx, vol * 0.048, 1600);
-        } else if (step % 2 === 1) {
-          this.playMusicSnare(ctx, vol * 0.018, 4200);
-        }
-      } else {
-        const lead = HUB_LEAD[step % HUB_LEAD.length];
-        const bass = HUB_BASS[step % HUB_BASS.length];
-        this.playMusicVoice(ctx, 'triangle', lead, vol * 0.048, durSec * 1.1);
-        this.playMusicVoice(ctx, 'sine', bass, vol * 0.065, durSec * 1.15);
-      }
-    }, intervalMs);
-  }
-
-  private stopMusicLoop(): void {
-    if (this.musicTimer !== null) {
-      clearInterval(this.musicTimer);
-      this.musicTimer = null;
-    }
   }
 
   public playShoot(): void {

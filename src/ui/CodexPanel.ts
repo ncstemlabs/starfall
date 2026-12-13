@@ -4,6 +4,7 @@ import { CODEX_ENTRIES, CODEX_FILTERS, CodexEntry, CodexFilter } from '../data/c
 export interface CodexPanelOptions {
   getThumb: (textureKey: string) => string | null;
   isFound: (entry: CodexEntry) => boolean;
+  isFinalBossRevealed?: () => boolean;
 }
 
 type Tier = 1 | 2 | 3 | 4;
@@ -256,8 +257,14 @@ export class CodexPanel {
     `;
   }
 
+  private showsFinalBoss(entry: CodexEntry): boolean {
+    return entry.id === 'ancientOne' && !(this.options.isFinalBossRevealed?.() ?? false);
+  }
+
   private cardHtml(family: Family, entry: CodexEntry): string {
     const found = this.options.isFound(entry);
+    const name = this.showsFinalBoss(entry) ? '???' : entry.name;
+    const desc = this.showsFinalBoss(entry) ? 'No record survives. Reach the Core to learn its name.' : entry.description;
     const boss = entry.kind === 'boss';
     const classes = [
       'codex-card',
@@ -288,7 +295,7 @@ export class CodexPanel {
         ${this.thumbHtml(entry, true)}
         <div class="codex-body">
           <div class="codex-head">
-            <h3 class="codex-name">${esc(entry.name)}</h3>
+            <h3 class="codex-name">${esc(name)}</h3>
             ${entry.variant > 1 ? `<span class="codex-variant-tag">V${entry.variant}</span>` : ''}
             <span class="codex-kind-tag">${esc(entry.kind === 'variant' ? 'VARIANT' : entry.kind.toUpperCase())}</span>
           </div>
@@ -296,7 +303,7 @@ export class CodexPanel {
             <span class="codex-role">${esc(entry.role)}</span>
             ${threatPips(entry.threat)}
           </div>
-          ${boss ? `<p class="codex-desc">${esc(entry.description)}</p>` : ''}
+          ${boss ? `<p class="codex-desc">${esc(desc)}</p>` : ''}
           <div class="codex-stats">
             <span>HP ${entry.hp.toLocaleString()}</span>
             <span>DMG ${entry.damage}</span>
@@ -361,12 +368,23 @@ export class CodexPanel {
       ['CATEGORY', entry.kind === 'variant' ? `VARIANT • ${entry.role}` : `${entry.kind.toUpperCase()} • ${entry.role}`],
       ['HIT POINTS', entry.hp.toLocaleString()],
       ['DAMAGE', String(entry.damage)],
-      ['SPEED', entry.kind === 'turret' ? 'STATIC' : String(entry.speed)],
+      ['SPEED', entry.kind === 'turret' ? 'STATIC' : entry.speed > 0 ? String(entry.speed) : '—'],
       ['SCORE', entry.score.toLocaleString()],
       ['COINS', String(entry.coins)],
       ['THREAT', `${entry.threat} / 5`]
     ];
     if (entry.phases) statRows.push(['PHASES', String(entry.phases)]);
+
+    const phaseHtml = entry.kind === 'boss' && entry.phaseDetails && entry.phaseDetails.length
+      ? `<div class="codex-detail-block"><h4>PHASES</h4><div class="codex-phases">${entry.phaseDetails
+          .map(
+            (p) =>
+              `<div class="codex-phase"><span class="codex-phase-roman">PHASE ${esc(p.roman)}</span><strong>${esc(p.title)}</strong><p>${esc(p.behavior)}</p><div class="codex-ability-chips is-detail">${p.abilities
+                .map((a) => `<span>${esc(a)}</span>`)
+                .join('')}</div></div>`
+          )
+          .join('')}</div></div>`
+      : '';
 
     const abilities = entry.kind === 'boss' && entry.abilities && entry.abilities.length
       ? `<div class="codex-detail-block"><h4>ABILITIES</h4><div class="codex-ability-chips is-detail">${entry.abilities.map((a) => `<span>${esc(a)}</span>`).join('')}</div></div>`
@@ -387,12 +405,12 @@ export class CodexPanel {
       <header class="codex-detail-head" style="--codex-accent:${esc(entry.accent)}">
         ${thumbnail}
         <div>
-          <h2>${esc(entry.name)}</h2>
+          <h2>${esc(this.showsFinalBoss(entry) ? '???' : entry.name)}</h2>
           <p class="codex-detail-role">${esc(entry.role)}</p>
           <div class="codex-detail-head-row">${threatPips(entry.threat)}<span class="codex-kind-tag">${esc(entry.kind.toUpperCase())}</span></div>
         </div>
       </header>
-      <p class="codex-detail-desc">${esc(entry.description)}</p>
+      <p class="codex-detail-desc">${esc(this.showsFinalBoss(entry) ? 'No record survives. Reach the Core to learn its name.' : entry.description)}</p>
       <div class="codex-detail-stats">
         ${statRows
           .map(
@@ -403,6 +421,7 @@ export class CodexPanel {
       </div>
       <div class="codex-detail-block"><h4>ATTACK</h4><p>${esc(entry.attack)}</p></div>
       <div class="codex-detail-block"><h4>SPECIAL</h4><p>${esc(entry.special)}</p></div>
+      ${phaseHtml}
       ${abilities}
       ${variants}
       <div class="codex-detail-block"><h4>FIRST ENCOUNTERED</h4><ul class="codex-unlock-list">${entry.unlocks

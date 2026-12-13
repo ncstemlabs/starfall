@@ -41,7 +41,7 @@ export const BOSSES: BossConfig[] = [
     primaryColor: '#ef4444',
     accentColor: '#fbbf24',
     coreColor: '#38bdf8',
-    patterns: ['wall', 'aimed', 'ring'], phases: 2, abilities: ['Bullet walls', 'Corona ring', 'Heavy volley'],
+    patterns: ['wall', 'aimed', 'ring'], phases: 3, abilities: ['Bullet walls', 'Corona ring', 'Heavy volley'],
   },
   {
     id: 'voidWarden',
@@ -55,7 +55,7 @@ export const BOSSES: BossConfig[] = [
     primaryColor: '#3b82f6',
     accentColor: '#c4b5fd',
     coreColor: '#22d3ee',
-    patterns: ['spiral', 'cross', 'ring'], phases: 2, abilities: ['Crossfire', 'Spiral spin', 'Ring burst'],
+    patterns: ['spiral', 'cross', 'ring'], phases: 3, abilities: ['Crossfire', 'Spiral spin', 'Ring burst'],
   },
   {
     id: 'starbreaker',
@@ -69,7 +69,7 @@ export const BOSSES: BossConfig[] = [
     primaryColor: '#ec4899',
     accentColor: '#fef08a',
     coreColor: '#f43f5e',
-    patterns: ['ring', 'wall', 'spiral', 'burst', 'aimed'], phases: 2, abilities: ['Omega ring', 'Wall sweep', 'Burst volley'],
+    patterns: ['ring', 'wall', 'spiral', 'burst', 'aimed'], phases: 4, abilities: ['Omega ring', 'Wall sweep', 'Burst volley'],
   },
   {
     id: 'finalFrontier',
@@ -77,8 +77,8 @@ export const BOSSES: BossConfig[] = [
     title: 'Guardian of the Frontier Line',
     description:
       'The first campaign wall. Wide fans, aimed heavy orbs and a ring burst when it is hurt.',
-    waveMilestone: 111,
-    baseHp: 2300,
+    waveMilestone: 121,
+    baseHp: 3200,
     coinReward: 700,
     dropCount: 3,
     primaryColor: '#38bdf8',
@@ -92,14 +92,14 @@ export const BOSSES: BossConfig[] = [
     title: 'Comet Caller',
     description:
       'Hurls comets across the arena and opens miniature black holes that drag you off course.',
-    waveMilestone: 112,
-    baseHp: 3900,
+    waveMilestone: 122,
+    baseHp: 5600,
     coinReward: 1150,
     dropCount: 4,
     primaryColor: '#a855f7',
     accentColor: '#f0abfc',
     coreColor: '#22d3ee',
-    patterns: ['comet', 'spiral', 'aimed'], phases: 2, abilities: ['NEBULA ECHO', 'Comet call', 'Mini black hole'],
+    patterns: ['comet', 'spiral', 'aimed'], phases: 3, abilities: ['NEBULA ECHO', 'Comet call', 'Mini black hole'],
   },
   {
     id: 'voidRegent',
@@ -107,14 +107,14 @@ export const BOSSES: BossConfig[] = [
     title: 'Sovereign of the Empty Throne',
     description:
       'Teleports around the arena and fires streams of near-instant projectiles. Keep moving.',
-    waveMilestone: 113,
-    baseHp: 5600,
+    waveMilestone: 123,
+    baseHp: 8200,
     coinReward: 1650,
     dropCount: 5,
     primaryColor: '#3b82f6',
     accentColor: '#c4b5fd',
     coreColor: '#e879f9',
-    patterns: ['stream', 'cross', 'aimed'], phases: 2, abilities: ['PHASE RIFT', 'Teleport', 'Fast stream'],
+    patterns: ['stream', 'cross', 'aimed'], phases: 3, abilities: ['PHASE RIFT', 'Teleport', 'Fast stream'],
   },
   {
     id: 'alienKing',
@@ -122,14 +122,14 @@ export const BOSSES: BossConfig[] = [
     title: 'Crowned Hive Monarch',
     description:
       'Wears a crown of bone and summons small alien formations to fight beside it.',
-    waveMilestone: 114,
-    baseHp: 7600,
+    waveMilestone: 124,
+    baseHp: 12000,
     coinReward: 2250,
     dropCount: 6,
     primaryColor: '#22c55e',
     accentColor: '#fef08a',
     coreColor: '#a3e635',
-    patterns: ['fan', 'wall', 'aimed'], phases: 2, abilities: ['ROYAL GUARD', 'Alien squadrons', 'Crown fan'],
+    patterns: ['fan', 'wall', 'aimed'], phases: 4, abilities: ['ROYAL GUARD', 'Alien squadrons', 'Crown fan'],
   },
   {
     id: 'ancientOne',
@@ -137,14 +137,14 @@ export const BOSSES: BossConfig[] = [
     title: 'The Beginning and the End',
     description:
       'The oldest thing in the galaxy. It slows time, calls black holes and turns rapid-fire mid-fight.',
-    waveMilestone: 115,
-    baseHp: 13000,
+    waveMilestone: 125,
+    baseHp: 30000,
     coinReward: 6000,
     dropCount: 10,
     primaryColor: '#7c3aed',
     accentColor: '#fde68a',
     coreColor: '#2dd4bf',
-    patterns: ['ring', 'cross', 'burst', 'stream'], phases: 2, abilities: ['REALITY FRACTURE', 'Time dilation', 'Rapid fire', 'Formations'],
+    patterns: ['ring', 'cross', 'burst', 'stream'], phases: 5, abilities: ['REALITY FRACTURE', 'Time dilation', 'Rapid fire', 'Formations'],
   }
 ];
 

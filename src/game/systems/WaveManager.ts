@@ -83,13 +83,23 @@ export class WaveManager {
 
   public getHpScale(): number {
     const wave = this.scaleWave;
-    return (1 + (wave - 1) * BALANCE.WAVE_HP_SCALE_PER_WAVE) * (this.rules.hpMult ?? 1);
+    // Waves past 30 keep climbing instead of flattening out.
+    const late = wave > 30 ? 1 + (wave - 30) * 0.045 : 1;
+    return (1 + (wave - 1) * BALANCE.WAVE_HP_SCALE_PER_WAVE) * late * (this.rules.hpMult ?? 1);
+  }
+
+  /** Enemy shot damage grows slowly, so late waves hit harder without one-shots. */
+  public getDamageScale(): number {
+    const wave = this.scaleWave;
+    const late = wave > 30 ? (wave - 30) * 0.006 : 0;
+    return Math.min(2.2, 1 + (wave - 1) * 0.012 + late);
   }
 
   public getSpeedScale(): number {
     const wave = this.scaleWave;
+    const late = wave > 30 ? 1 + (wave - 30) * 0.008 : 1;
     return (
-      Math.min(2.05, 1 + (wave - 1) * BALANCE.WAVE_SPEED_SCALE_PER_WAVE) *
+      Math.min(2.35, (1 + (wave - 1) * BALANCE.WAVE_SPEED_SCALE_PER_WAVE) * late) *
       (this.rules.speedMult ?? 1)
     );
   }
@@ -97,9 +107,10 @@ export class WaveManager {
   /** Multiplier applied to enemy fire intervals. Below 1 means faster attacks. */
   public getFireIntervalScale(): number {
     const wave = this.scaleWave;
+    const late = wave > 30 ? 1 - Math.min(0.22, (wave - 30) * 0.005) : 1;
     return Math.max(
       this.rules.fireMinScale ?? BALANCE.WAVE_FIRE_INTERVAL_MIN_SCALE,
-      (1 - (wave - 1) * BALANCE.WAVE_FIRE_INTERVAL_SCALE_PER_WAVE) * (this.rules.fireMult ?? 1)
+      (1 - (wave - 1) * BALANCE.WAVE_FIRE_INTERVAL_SCALE_PER_WAVE) * late * (this.rules.fireMult ?? 1)
     );
   }
 
@@ -186,7 +197,8 @@ export class WaveManager {
     const configs: EnemyConfig[] = [];
     const baseConfig = this.forcedNext ?? this.pickEnemyConfig();
     // Occasional strike group: one heavy escort with its own support screen.
-    if (!this.forcedNext && this.currentWave >= 8 && Math.random() < 0.08 && squadSize >= 2) {
+    const strikeChance = this.currentWave >= 20 ? 0.14 : this.currentWave >= 8 ? 0.08 : 0;
+    if (!this.forcedNext && Math.random() < strikeChance && squadSize >= 2) {
       configs.push(this.configFor('guard'));
       configs.push(this.configFor(Math.random() < 0.5 ? 'repair' : 'sower'));
       configs.push(this.pickEnemyConfig());
@@ -243,10 +255,11 @@ function baseWeight(id: EnemyTypeId, wave: number): number {
     disruptor: 3,
     summoner: 2,
     hunter: 6,
-    guard: 2
+    guard: 2,
+    kamikaze: 5
   };
   const base = table[id] ?? 5;
   // Later waves favour the dangerous hulls.
-  const lateBias = wave >= 8 && ['guard', 'hunter', 'summoner', 'disruptor', 'elite', 'carrier'].includes(id) ? 1.4 : 1;
+  const lateBias = wave >= 8 && ['guard', 'hunter', 'summoner', 'disruptor', 'elite', 'carrier', 'kamikaze'].includes(id) ? 1.4 : 1;
   return Math.max(0, base * lateBias);
 }

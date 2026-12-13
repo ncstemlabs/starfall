@@ -30,7 +30,7 @@ export function modeWaveRules(mode: GameMode, wave: number, sector: number): Wav
       };
     case 'adventure': {
       const sectorDef = getSectorDef(sector);
-      const global = (sector - 1) * 9 + Math.min(wave, 10);
+      const global = (sector - 1) * 10 + Math.min(wave, 24);
       return {
         scaleWave: global,
         bossEvery: 999, // the adventure boss is spawned explicitly

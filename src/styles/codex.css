@@ -773,3 +773,9 @@
     transition: none;
   }
 }
+
+.codex-phases { display: grid; gap: 8px; }
+.codex-phase { padding: 8px 10px; border: 1px solid #1e293b; background: rgba(8, 13, 28, 0.55); }
+.codex-phase-roman { display: block; margin-bottom: 4px; font-family: var(--font-pixel); font-size: 0.48rem; letter-spacing: 2px; color: var(--codex-accent, #a78bfa); }
+.codex-phase strong { display: block; font-family: var(--font-pixel); font-size: 0.62rem; color: #f8fafc; }
+.codex-phase p { margin: 4px 0 6px; font-family: var(--font-pixel-body); font-size: 0.62rem; color: #cbd5e1; }

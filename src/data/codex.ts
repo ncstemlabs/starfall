@@ -4,6 +4,7 @@ import { BOSSES } from './bosses';
 import { ENEMIES } from './enemies';
 import { VARIANT_NAMES, VARIANT_WAVE_THRESHOLDS, allEnemyVariants } from './enemyVariants';
 import { TURRET_CODEX, TURRET_STATS } from './turrets';
+import { BOSS_ABILITY_NAMES, BOSS_KITS, BossAbilityId, ROMAN } from './bossKits';
 
 export type CodexKind = 'enemy' | 'variant' | 'boss' | 'turret';
 
@@ -37,6 +38,7 @@ export interface CodexEntry {
   unlocks: CodexUnlock[];
   phases?: number;
   abilities?: string[];
+  phaseDetails?: Array<{ roman: string; title: string; abilities: string[]; behavior: string }>;
   accent: string;
 }
 
@@ -131,7 +133,7 @@ function buildBossEntries(): CodexEntry[] {
     const sector = ADVENTURE_SECTORS.find((s) => s.bossId === boss.id);
     const unlocks: CodexUnlock[] = sector
       ? [
-          { mode: 'adventure', sector: sector.index, wave: 11, label: `Adventure • Sector ${sector.index} boss` },
+          { mode: 'adventure', sector: sector.index, wave: 25, label: `Adventure • Sector ${sector.index} boss` },
           { mode: 'bossRush', label: 'Boss Rush • after the first cycle' }
         ]
       : [
@@ -159,8 +161,22 @@ function buildBossEntries(): CodexEntry[] {
       threat: 5,
       textureKey: `boss_${boss.id}`,
       unlocks,
-      phases: boss.phases ?? 1,
-      abilities: boss.abilities ?? [],
+      phases: BOSS_KITS[boss.id]?.length ?? boss.phases ?? 1,
+      abilities: (BOSS_KITS[boss.id] ?? [])
+        .flatMap((p) => p.abilities)
+        .filter((a, i, arr) => arr.indexOf(a) === i)
+        .map((a) => BOSS_ABILITY_NAMES[a]),
+      phaseDetails: (BOSS_KITS[boss.id] ?? []).map((phase, index) => ({
+        roman: ROMAN[index] ?? String(index + 1),
+        title: phase.title,
+        abilities: phase.abilities.map((a) => BOSS_ABILITY_NAMES[a as BossAbilityId]),
+        behavior:
+          index === 0
+            ? 'Opening pattern. Learn the gaps and keep your distance.'
+            : index === 1
+            ? 'Faster attacks. The arena fills with new hazards.'
+            : 'Endgame pressure. Every ability is live at once.'
+      })),
       accent: boss.accentColor
     };
   });

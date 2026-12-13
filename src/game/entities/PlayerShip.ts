@@ -164,18 +164,18 @@ export class PlayerShip {
     this.shield = Math.min(this.maxShield, this.shield + amount);
   }
 
-  public applyDamage(rawDamage: number): { damaged: boolean; absorbedByShield: boolean; died: boolean } {
+  public applyDamage(rawDamage: number, ignoreMitigation = false): { damaged: boolean; absorbedByShield: boolean; died: boolean } {
     if (this.hp <= 0 || this.invulnTimerMs > 0 || this.barrierActive) {
       return { damaged: false, absorbedByShield: false, died: false };
     }
 
-    const mitigated = Math.max(1, rawDamage * (1 - this.armor));
+    const mitigated = ignoreMitigation ? rawDamage : Math.max(1, rawDamage * (1 - this.armor));
     let remaining = mitigated;
     let absorbedByShield = false;
 
     if (this.shield > 0) {
       absorbedByShield = true;
-      const shieldDamage = remaining * (1 - this.shieldReduction);
+      const shieldDamage = ignoreMitigation ? remaining : remaining * (1 - this.shieldReduction);
       if (this.shield >= shieldDamage) {
         this.shield -= shieldDamage;
         remaining = 0;

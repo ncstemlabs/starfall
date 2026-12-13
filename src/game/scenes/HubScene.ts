@@ -128,11 +128,23 @@ export class HubScene extends Phaser.Scene {
     overlay.style.setProperty('--launch-accent', accent);
     overlay.innerHTML =
       '<div class="launch-flash"></div><div class="launch-streak"></div><div class="launch-ship"></div>';
+    const state = saveManager.getState();
+    const ship = getShipById(state.selectedShipId);
+    const cosmetic = getCosmeticById(state.selectedCosmeticId);
+    const art = this.textureDataUrl(getShipCosmeticTextureKey(this, ship, cosmetic));
+    if (art) {
+      const el = overlay.querySelector<HTMLElement>('.launch-ship');
+      if (el) {
+        el.classList.add('has-art');
+        el.style.backgroundImage = `url(${art})`;
+        el.style.setProperty('--launch-accent', accent);
+      }
+    }
     document.body.appendChild(overlay);
     window.setTimeout(() => {
       done();
-      window.setTimeout(() => overlay.remove(), 260);
-    }, 460);
+      window.setTimeout(() => overlay.remove(), 320);
+    }, 620);
   }
 
   /** Exports a generated pixel texture as a PNG data URL for Codex/shop thumbnails. */

@@ -2659,14 +2659,22 @@ button {
 .launch-fx .launch-ship {
   position: absolute;
   left: 50%;
-  bottom: 18%;
-  width: 18px;
-  height: 26px;
-  margin-left: -9px;
+  bottom: 16%;
+  width: 22px;
+  height: 32px;
+  margin-left: -11px;
   background: linear-gradient(180deg, #e0f2fe, #38bdf8 60%, #0ea5e9);
   clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%);
   filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.8));
-  animation: launch-up 0.5s cubic-bezier(0.4, 0, 0.7, 1) forwards;
+  animation: launch-up 0.7s cubic-bezier(0.35, 0, 0.55, 1) forwards;
+}
+.launch-fx .launch-ship.has-art {
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  clip-path: none;
+  background: transparent center / contain no-repeat;
+  filter: drop-shadow(0 0 10px var(--launch-accent, #38bdf8));
 }
 .launch-fx .launch-streak {
   position: absolute;
@@ -2677,7 +2685,7 @@ button {
   margin-left: -1px;
   background: linear-gradient(180deg, transparent, var(--launch-accent, #38bdf8));
   opacity: 0;
-  animation: launch-streak 0.45s ease-out forwards;
+  animation: launch-streak 0.6s ease-in forwards;
 }
 .launch-fx .launch-flash {
   position: absolute;
@@ -2687,8 +2695,9 @@ button {
   animation: launch-flash 0.42s ease-out forwards;
 }
 @keyframes launch-up {
-  0% { transform: translateY(0) scale(1); }
-  100% { transform: translateY(-115vh) scale(0.7); }
+  0% { transform: translateY(0) scale(1.15); filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.9)); }
+  35% { transform: translateY(-26vh) scale(1); }
+  100% { transform: translateY(-58vh) scale(0.04); opacity: 0; filter: drop-shadow(0 0 22px #bae6fd) brightness(1.6); }
 }
 @keyframes launch-streak {
   0% { opacity: 0; transform: translateY(0) scaleY(0.2); }
@@ -2722,4 +2731,94 @@ button {
 }
 @media (prefers-reduced-motion: reduce) {
   .mode-prep { animation: none; }
+}
+
+
+/* ---- Phase 4.1: cinematic story, hub hero ship, TA report, tint shop ---- */
+.story-cinematic {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: radial-gradient(circle at 50% 30%, rgba(124, 58, 237, 0.25), rgba(2, 4, 14, 0.96) 62%);
+  animation: story-in 0.35s ease-out;
+}
+.story-cinematic.is-out { opacity: 0; transition: opacity 0.3s ease; }
+.story-glow {
+  position: absolute;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.22), transparent 65%);
+  animation: story-pulse 3.4s ease-in-out infinite;
+}
+.story-panel {
+  position: relative;
+  width: min(560px, 100%);
+  padding: 26px 24px;
+  border: 2px solid #7c3aed;
+  background: linear-gradient(160deg, rgba(12, 18, 40, 0.96), rgba(4, 7, 16, 0.98));
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22), 6px 6px 0 rgba(2, 6, 23, 0.8);
+  text-align: center;
+}
+.story-kicker { margin: 0 0 10px; font-family: var(--font-pixel); font-size: 0.55rem; letter-spacing: 3px; color: #c4b5fd; }
+.story-title { margin: 0 0 12px; font-family: var(--font-pixel); font-size: 1.05rem; line-height: 1.5; color: #f8fafc; }
+.story-line { margin: 0 auto 18px; max-width: 460px; font-family: var(--font-pixel-body); font-size: 0.82rem; line-height: 1.6; color: #cbd5e1; }
+.story-dots { display: flex; justify-content: center; gap: 6px; margin-bottom: 16px; }
+.story-dots span { width: 8px; height: 4px; background: #334155; }
+.story-dots span.is-on { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
+.story-actions { display: flex; gap: 10px; justify-content: center; }
+@keyframes story-in { from { opacity: 0; transform: scale(1.02); } to { opacity: 1; transform: none; } }
+@keyframes story-pulse { 0%, 100% { transform: scale(1); opacity: 0.7; } 50% { transform: scale(1.12); opacity: 1; } }
+
+.hub-hero-ship {
+  position: relative;
+  margin: 8px auto 2px;
+  width: 132px;
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+.hub-hero-ship img {
+  width: 92px;
+  height: 92px;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.45));
+  animation: hub-ship-float 3.6s ease-in-out infinite;
+}
+.hub-hero-ring {
+  position: absolute;
+  bottom: 12px;
+  width: 96px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: radial-gradient(ellipse, rgba(56, 189, 248, 0.2), transparent 70%);
+}
+.hub-hero-label { position: absolute; bottom: -2px; font-family: var(--font-pixel-body); font-size: 0.56rem; color: #bae6fd; letter-spacing: 1px; }
+@keyframes hub-ship-float { 0%, 100% { transform: translateY(2px); } 50% { transform: translateY(-4px); } }
+
+.ta-summary { margin-bottom: 12px; }
+.ta-kills { margin: 4px 0 14px; padding: 10px 12px; border: 1px solid #1e293b; background: rgba(8, 13, 28, 0.7); }
+.ta-kills-title { margin: 0 0 6px; font-family: var(--font-pixel); font-size: 0.5rem; letter-spacing: 2px; color: #94a3b8; }
+.ta-kills ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
+.ta-kills li { display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-pixel-body); font-size: 0.66rem; color: #cbd5e1; border-bottom: 1px dashed #1e293b; padding-bottom: 2px; }
+.ta-kills li strong { color: #facc15; }
+
+.tint-card .ability-card-head { align-items: center; }
+.tint-swatch { width: 34px; height: 34px; flex: 0 0 34px; border: 2px solid #0b1224; box-shadow: 0 0 0 1px #334155, 0 0 12px color-mix(in srgb, var(--tint, #38bdf8) 60%, transparent); background: radial-gradient(circle at 40% 35%, #fff, var(--tint, #38bdf8) 55%, #0b1224); }
+.shop-subsection { margin-top: 14px; }
+.shop-subtitle { margin: 0 0 4px; font-family: var(--font-pixel); font-size: 0.66rem; letter-spacing: 2px; color: #facc15; }
+
+.campaign-progress { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; font-family: var(--font-pixel-body); font-size: 0.62rem; color: #cbd5e1; }
+.campaign-bar { flex: 1; height: 6px; background: #0b1224; border: 1px solid #1e293b; }
+.campaign-bar i { display: block; height: 100%; background: var(--sector-accent, #38bdf8); box-shadow: 0 0 8px var(--sector-accent, #38bdf8); }
+
+.mode-select .mode-card { transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease; }
+.mode-select .mode-card:hover .mode-card-cta { color: var(--mode-accent, #38bdf8); }
+.mode-select .mode-card:active { transform: translateY(0) scale(0.99); }
+@media (prefers-reduced-motion: reduce) {
+  .hub-hero-ship img, .story-glow { animation: none; }
 }
