@@ -1581,8 +1581,6 @@ export class HubController {
       btn.onclick = () => {
         const sector = Number(btn.dataset.sector);
         if (!Number.isFinite(sector)) return;
-        const adv = saveManager.getState().adventure;
-        if (!adv.completed && sector > adv.sector) return;
         soundEngine.playClick();
         this.prepSector = sector;
         this.render(false);

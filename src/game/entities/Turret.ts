@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { TurretTypeId } from '../../types/game';
 import { Poolable } from '../systems/ObjectPool';
+import { TURRET_STATS } from '../../data/turrets';
 
 export interface TurretShotRequest {
   x: number;
@@ -20,15 +21,6 @@ export interface TurretLaserHitCheck {
   damage: number;
 }
 
-const TURRET_STATS: Record<
-  TurretTypeId,
-  { hp: number; cooldownMs: number; coinReward: number; dropChance: number; radius: number }
-> = {
-  pulse: { hp: 78, cooldownMs: 1700, coinReward: 34, dropChance: 0.24, radius: 19 },
-  laser: { hp: 94, cooldownMs: 2300, coinReward: 48, dropChance: 0.3, radius: 20 },
-  spread: { hp: 88, cooldownMs: 2050, coinReward: 42, dropChance: 0.26, radius: 20 },
-  plasma: { hp: 112, cooldownMs: 2350, coinReward: 52, dropChance: 0.32, radius: 21 }
-};
 
 export class Turret implements Poolable {
   public readonly sprite: Phaser.GameObjects.Sprite;

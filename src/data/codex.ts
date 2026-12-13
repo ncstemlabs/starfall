@@ -3,6 +3,7 @@ import { ADVENTURE_SECTORS } from './adventure';
 import { BOSSES } from './bosses';
 import { ENEMIES } from './enemies';
 import { VARIANT_NAMES, VARIANT_WAVE_THRESHOLDS, allEnemyVariants } from './enemyVariants';
+import { TURRET_CODEX, TURRET_STATS } from './turrets';
 
 export type CodexKind = 'enemy' | 'variant' | 'boss' | 'turret';
 
@@ -38,73 +39,6 @@ export interface CodexEntry {
   abilities?: string[];
   accent: string;
 }
-
-const TURRETS: Array<{
-  id: string;
-  name: string;
-  description: string;
-  attack: string;
-  special: string;
-  hp: number;
-  damage: number;
-  coins: number;
-  score: number;
-  wave: number;
-  accent: string;
-}> = [
-  {
-    id: 'pulse',
-    name: 'Pulse Turret',
-    description: 'Stationary defence pod bolted to the wreckage lane.',
-    attack: 'Single aimed bolt every 1.7s.',
-    special: 'Deploys with a short materialise animation.',
-    hp: 78,
-    damage: 12,
-    coins: 34,
-    score: 260,
-    wave: 1,
-    accent: '#f97316'
-  },
-  {
-    id: 'spread',
-    name: 'Spread Turret',
-    description: 'Wide-mouth pod that covers the whole lane.',
-    attack: 'Three-shot fan every 2s.',
-    special: 'Punishes standing still.',
-    hp: 88,
-    damage: 11,
-    coins: 42,
-    score: 300,
-    wave: 1,
-    accent: '#fb7185'
-  },
-  {
-    id: 'laser',
-    name: 'Laser Turret',
-    description: 'Charge beam emplacement with a visible targeting line.',
-    attack: 'Charges, then fires a beam along a fixed line.',
-    special: 'The beam cannot be shot down. Move out of the line.',
-    hp: 94,
-    damage: 26,
-    coins: 48,
-    score: 380,
-    wave: 2,
-    accent: '#f43f5e'
-  },
-  {
-    id: 'plasma',
-    name: 'Plasma Turret',
-    description: 'Heavy core turret with the toughest turret armour.',
-    attack: 'Burst of plasma orbs every 2.3s.',
-    special: 'High hull, high reward.',
-    hp: 112,
-    damage: 18,
-    coins: 52,
-    score: 430,
-    wave: 3,
-    accent: '#a855f7'
-  }
-];
 
 function threatFor(hp: number, score: number): number {
   if (score >= 1500 || hp >= 900) return 5;
@@ -215,8 +149,9 @@ function buildBossEntries(): CodexEntry[] {
       role: boss.title,
       description: boss.description,
       hp: boss.baseHp,
-      damage: Math.round(18 + boss.baseHp * 0.0016),
-      speed: 70,
+      // Boss guns deal 16 per hit in phase 1 and 20 in phase 2 (Boss.ts).
+      damage: 16,
+      speed: 0,
       score: boss.baseHp * 2,
       coins: boss.coinReward,
       attack: boss.patterns?.join(' • ') ?? 'Fan, ring and aimed heavy volleys.',
@@ -232,7 +167,7 @@ function buildBossEntries(): CodexEntry[] {
 }
 
 function buildTurretEntries(): CodexEntry[] {
-  return TURRETS.map((turret) => ({
+  return TURRET_CODEX.map((turret) => ({
     id: turret.id,
     name: turret.name,
     kind: 'turret' as const,
@@ -241,14 +176,14 @@ function buildTurretEntries(): CodexEntry[] {
     variant: 1 as const,
     role: 'stationary turret',
     description: turret.description,
-    hp: turret.hp,
+    hp: TURRET_STATS[turret.id].hp,
     damage: turret.damage,
     speed: 0,
     score: turret.score,
-    coins: turret.coins,
+    coins: TURRET_STATS[turret.id].coinReward,
     attack: turret.attack,
     special: turret.special,
-    threat: threatFor(turret.hp, turret.score),
+    threat: threatFor(TURRET_STATS[turret.id].hp, turret.score),
     textureKey: `turret_${turret.id}`,
     unlocks: [
       { mode: 'classic', wave: turret.wave, label: `Classic • Wave ${turret.wave}` },
@@ -265,7 +200,7 @@ export const CODEX_ENTRIES: CodexEntry[] = [
   ...buildTurretEntries()
 ];
 
-export const CODEX_TURRET_STATS = TURRETS;
+export const CODEX_TURRET_STATS = TURRET_CODEX;
 
 export function codexEntry(id: string): CodexEntry | undefined {
   return CODEX_ENTRIES.find((entry) => entry.id === id);

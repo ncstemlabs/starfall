@@ -300,7 +300,7 @@ export class CodexPanel {
           <div class="codex-stats">
             <span>HP ${entry.hp.toLocaleString()}</span>
             <span>DMG ${entry.damage}</span>
-            <span>${entry.kind === 'turret' ? 'STATIC' : `SPD ${entry.speed}`}</span>
+            <span>${entry.kind === 'turret' ? 'STATIC' : `SPD ${entry.speed > 0 ? entry.speed : '—'}`}</span>
             <span>PTS ${entry.score.toLocaleString()}</span>
           </div>
           ${boss && entry.abilities && entry.abilities.length ? `<div class="codex-ability-chips">${entry.abilities.map((a) => `<span>${esc(a)}</span>`).join('')}</div>` : ''}

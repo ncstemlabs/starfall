@@ -1,7 +1,5 @@
 import Phaser from 'phaser';
 
-export type BossSpecialKind = 'lockdown' | 'echo' | 'rift' | 'fracture';
-
 interface Pylon {
   sprite: Phaser.GameObjects.Sprite;
   ring: Phaser.GameObjects.Arc;
@@ -15,10 +13,6 @@ interface Pylon {
 interface EchoClone {
   sprite: Phaser.GameObjects.Sprite;
   phase: number;
-  baseX: number;
-  baseY: number;
-  driftX: number;
-  driftY: number;
 }
 
 interface Rift {
@@ -60,6 +54,8 @@ export class BossSpecialSet {
   private rifts: Rift[] = [];
   private zones: FractureZone[] = [];
   private echoActiveMs = 0;
+  private barrier: Phaser.GameObjects.Arc | null = null;
+  private veil: Phaser.GameObjects.Rectangle | null = null;
   private accent = '#38bdf8';
 
   constructor(scene: Phaser.Scene, hooks: BossSpecialHooks) {
@@ -102,6 +98,10 @@ export class BossSpecialSet {
     this.rifts = [];
     this.zones = [];
     this.echoActiveMs = 0;
+    this.barrier?.destroy();
+    this.barrier = null;
+    this.veil?.destroy();
+    this.veil = null;
   }
 
   /** Frontier Lockdown: pylons project a barrier until they are destroyed. */
@@ -128,6 +128,11 @@ export class BossSpecialSet {
         .setDepth(10);
       this.pylons.push({ sprite, ring, bg, fill, hp, maxHp: hp, active: true });
     }
+    this.barrier?.destroy();
+    this.barrier = this.scene.add
+      .circle(x, y, 92, 0x38bdf8, 0.1)
+      .setStrokeStyle(3, 0x7dd3fc, 0.85)
+      .setDepth(8);
     this.hooks.onToast('FRONTIER LOCKDOWN', 'Destroy the pylons to drop the barrier.', accent);
   }
 
@@ -152,20 +157,15 @@ export class BossSpecialSet {
         .setDepth(7)
         .setAlpha(0.82)
         .setTint(0xc4b5fd);
-      this.echoes.push({
-        sprite,
-        phase: angle,
-        baseX: ex,
-        baseY: ey,
-        driftX: playerX > ex ? 1 : -1,
-        driftY: playerY > ey ? 1 : -1
-      });
+      this.echoes.push({ sprite, phase: angle });
+      void playerX;
+      void playerY;
     }
     this.hooks.onToast('NEBULA ECHO', 'One hull is real. The pale copies are not.', accent);
   }
 
   /** Void Regent Phase Rift: paired portals that spit fire. */
-  public castRift(accent: string, playerX: number): void {
+  public castRift(accent: string): void {
     this.clearRifts();
     this.accent = accent;
     for (let i = 0; i < 2; i++) {
@@ -184,13 +184,19 @@ export class BossSpecialSet {
       this.rifts.push({ entry, exit, telegraphMs: 1000, activeMs: 7000, fireMs: 500, active: true });
     }
     this.hooks.onToast('PHASE RIFT', 'Watch both portals. Fire comes out of the far one.', accent);
-    void playerX;
   }
 
   /** Reality Fracture: unstable ground that hurts. */
   public castFracture(accent: string, playerX: number, playerY: number, count = 3): void {
     this.clearZones();
     this.accent = accent;
+    this.veil?.destroy();
+    this.veil = this.scene.add
+      .rectangle(0, 0, this.scene.scale.width * 2, this.scene.scale.height * 2, 0x7c3aed, 1)
+      .setOrigin(0, 0)
+      .setAlpha(0)
+      .setDepth(3)
+      .setVisible(false);
     for (let i = 0; i < count; i++) {
       const rx =
         i === 0
@@ -217,6 +223,15 @@ export class BossSpecialSet {
   public update(dtMs: number, playerX: number, playerY: number, bossX: number, bossY: number): void {
     // Pylons orbit slightly so they read as active machinery.
     const now = this.scene.time.now;
+    if (this.barrier) {
+      if (this.barrierActive) {
+        this.barrier.setPosition(bossX, bossY);
+        this.barrier.setScale(1 + Math.sin(now * 0.004) * 0.04);
+        this.barrier.setVisible(true);
+      } else {
+        this.barrier.setVisible(false);
+      }
+    }
     for (const p of this.pylons) {
       if (!p.active) continue;
       const pulse = 1 + Math.sin(now * 0.004 + p.sprite.x) * 0.08;
@@ -275,6 +290,13 @@ export class BossSpecialSet {
       }
     }
 
+    const liveZones = this.zones.filter((z) => z.active && z.telegraphMs <= 0 && z.activeMs > 0).length;
+    if (this.veil) {
+      const target = liveZones > 0 ? 0.08 + Math.sin(now * 0.006) * 0.03 : 0;
+      this.veil.setAlpha(Phaser.Math.Linear(this.veil.alpha, Math.max(0, target), 0.12));
+      this.veil.setVisible(this.veil.alpha > 0.003);
+    }
+
     for (const z of this.zones) {
       if (!z.active) continue;
       if (z.telegraphMs > 0) {
@@ -326,6 +348,19 @@ export class BossSpecialSet {
     return false;
   }
 
+  /** Moves an enemy bullet that touches a rift entry to its paired exit. */
+  public teleportBullet(x: number, y: number, radius: number): { x: number; y: number } | null {
+    if (this.rifts.length === 0) return null;
+    for (const r of this.rifts) {
+      if (!r.active || r.telegraphMs > 0 || r.activeMs <= 0) continue;
+      if (Math.hypot(x - r.exit.x, y - r.exit.y) < 46) continue;
+      if (Math.hypot(x - r.entry.x, y - r.entry.y) <= 30 + radius) {
+        return { x: r.exit.x, y: r.exit.y + 8 };
+      }
+    }
+    return null;
+  }
+
   /** Player bullets fizzle on echoes and pass through the real hull. */
   public absorbEcho(x: number, y: number, radius: number): boolean {
     if (this.echoActiveMs <= 0) return false;
@@ -368,5 +403,7 @@ export class BossSpecialSet {
       z.warn.destroy();
     }
     this.zones = [];
+    this.veil?.destroy();
+    this.veil = null;
   }
 }

@@ -125,7 +125,7 @@ export class WaveManager {
 
     const weighted = pool.map((enemy) => ({
       enemy,
-      weight: baseWeight(enemy.id as EnemyTypeId, wave, pool.length)
+      weight: baseWeight(enemy.id as EnemyTypeId, wave)
     }));
 
     const totalWeight = weighted.reduce((acc, item) => acc + item.weight, 0);
@@ -222,7 +222,7 @@ export class WaveManager {
 
 
 /** Role weights by hull. New roles are mixed in gradually by wave. */
-function baseWeight(id: EnemyTypeId, wave: number, poolSize: number): number {
+function baseWeight(id: EnemyTypeId, wave: number): number {
   const table: Record<EnemyTypeId, number> = {
     scout: Math.max(3, 14 - Math.floor(wave * 0.3)),
     fighter: 12,
@@ -248,5 +248,5 @@ function baseWeight(id: EnemyTypeId, wave: number, poolSize: number): number {
   const base = table[id] ?? 5;
   // Later waves favour the dangerous hulls.
   const lateBias = wave >= 8 && ['guard', 'hunter', 'summoner', 'disruptor', 'elite', 'carrier'].includes(id) ? 1.4 : 1;
-  return Math.max(0, base * lateBias * (poolSize <= 2 ? 1 : 1));
+  return Math.max(0, base * lateBias);
 }

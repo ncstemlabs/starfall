@@ -206,6 +206,7 @@ export class GameScene extends Phaser.Scene {
   private abilityLockMs = 0;
   private bossGuardsAlive = 0;
   private fractureTickMs = 0;
+  private diedOnBoss = false;
   private powerUps!: ObjectPool<PowerUpDrop>;
   private coinsPool: CoinPickup[] = [];
   private particlesPool: ParticleItem[] = [];
@@ -1214,6 +1215,12 @@ export class GameScene extends Phaser.Scene {
     this.updateBossSpecialTimer(dtMs);
     this.abilityLockMs = Math.max(0, this.abilityLockMs - dtMs);
 
+    if (this.mode === 'bossRush') {
+      // Boss Rush regenerates at twice the normal rate: 0.7 HP and 2x shield.
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 0.7 * dtSec);
+      this.player.shield = Math.min(this.player.maxShield, this.player.shield + 1.4 * dtSec);
+    }
+
     // Reality Fracture damages the player while they stand in a zone.
     if (this.bossSpecials.playerInFracture(px, py)) {
       this.fractureTickMs += dtMs;
@@ -1228,9 +1235,17 @@ export class GameScene extends Phaser.Scene {
     // Update projectiles, powerups, coins, particles
     this.playerBullets.forEachActive((b) => b.update(dtSec, this.scale.width, this.scale.height, 1));
     this.updateHomingMissiles();
-    this.enemyBullets.forEachActive((b) =>
-      b.update(dtSec, this.scale.width, this.scale.height, enemyTimeScale)
-    );
+    this.enemyBullets.forEachActive((b) => {
+      b.update(dtSec, this.scale.width, this.scale.height, enemyTimeScale);
+      if (this.bossSpecials) {
+        const exit = this.bossSpecials.teleportBullet(b.sprite.x, b.sprite.y, b.radius ?? 6);
+        if (exit) {
+          this.spawnBurst(b.sprite.x, b.sprite.y, 0x818cf8, 5);
+          b.sprite.setPosition(exit.x, exit.y);
+          this.spawnBurst(exit.x, exit.y, 0xa5b4fc, 5);
+        }
+      }
+    });
     this.powerUps.forEachActive((p) => {
       p.update(dtSec, this.scale.height);
       if (p.active && this.passiveMagnetRadius > 0) {
@@ -1824,6 +1839,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Schedules the Adventure boss set-piece ability. */
   private updateBossSpecialTimer(dtMs: number): void {
+    this.releaseStaleGuards();
     if (this.bossSpecialTimerMs > 0) {
       this.bossSpecialTimerMs -= dtMs;
       return;
@@ -1847,19 +1863,31 @@ export class GameScene extends Phaser.Scene {
         this.bossSpecials.castEcho(x, y, 'boss_starNebula', def.accent, px, py);
         break;
       case 'voidRegent':
-        this.bossSpecials.castRift(def.accent, px);
+        this.bossSpecials.castRift(def.accent);
         break;
       case 'alienKing': {
-        this.bossGuardsAlive = 3;
+        let spawned = 0;
         for (let i = 0; i < 3; i++) {
           const angle = -Math.PI / 2 + (Math.PI * 2 * i) / 3;
-          this.spawnBossGuard(
-            x + Math.cos(angle) * 96,
-            Phaser.Math.Clamp(y + Math.sin(angle) * 60, 90, this.scale.height * 0.5)
-          );
+          if (
+            this.spawnBossGuard(
+              x + Math.cos(angle) * 96,
+              Phaser.Math.Clamp(y + Math.sin(angle) * 60, 90, this.scale.height * 0.5)
+            )
+          ) {
+            spawned += 1;
+          }
         }
-        this.showChallengeBanner('ROYAL GUARD', 'Three Praetorians shield the King. Break them.', 3000, '#22c55e');
-        soundEngine.playBossWarning();
+        this.bossGuardsAlive = spawned;
+        if (spawned > 0) {
+          this.showChallengeBanner(
+            'ROYAL GUARD',
+            `${spawned} Praetorian${spawned === 1 ? '' : 's'} shield the King. Break them.`,
+            3000,
+            '#22c55e'
+          );
+          soundEngine.playBossWarning();
+        }
         break;
       }
       case 'ancientOne':
@@ -1869,10 +1897,10 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private spawnBossGuard(x: number, y: number): void {
-    if (this.enemies.getActiveItems().length >= 26) return;
+  private spawnBossGuard(x: number, y: number): boolean {
+    if (this.enemies.getActiveItems().length >= 26) return false;
     const cfg = this.waveMgr.configFor('guard');
-    this.enemies.acquire(
+    const guard = this.enemies.acquire(
       Phaser.Math.Clamp(x, cfg.radius + 16, this.scale.width - cfg.radius - 16),
       Phaser.Math.Clamp(y, 70, this.scale.height * 0.5),
       cfg,
@@ -1884,6 +1912,16 @@ export class GameScene extends Phaser.Scene {
       true
     );
     this.discoverEnemy(cfg.codexId ?? cfg.id);
+    return Boolean(guard);
+  }
+
+  /** Clears a guard debuff if the guards somehow vanish. */
+  private releaseStaleGuards(): void {
+    if (this.bossGuardsAlive <= 0) return;
+    const guards = this.enemies
+      .getActiveItems()
+      .some((enemy) => enemy.active && enemy.config.id === 'guard');
+    if (!guards) this.bossGuardsAlive = 0;
   }
 
   private discoverTurret(id: string): void {
@@ -2870,6 +2908,7 @@ export class GameScene extends Phaser.Scene {
       const state = saveManager.getState();
       const bossFight =
         this.adventureWave > ADVENTURE_WAVES_PER_SECTOR || Boolean(this.boss && this.boss.active);
+      this.diedOnBoss = bossFight;
       state.adventure.sector = this.sector;
       // Death on a normal wave restarts the sector; death on a boss lets you retry it.
       state.adventure.wave = bossFight ? ADVENTURE_WAVES_PER_SECTOR + 1 : 1;
@@ -3599,7 +3638,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private renderModeActions(): string {
-    const restartLabel = this.mode === 'adventure' ? 'RETRY SECTOR' : 'RESTART RUN';
+    const restartLabel =
+      this.mode === 'adventure' ? (this.diedOnBoss ? 'RETRY BOSS' : 'RETRY SECTOR') : 'RESTART RUN';
     return `<button type="button" id="hud-restart-btn" class="btn-primary">${restartLabel}</button>
       <button type="button" id="hud-finish-btn" class="btn-secondary">RETURN TO HUB</button>${this.renderLoadoutHint()}`;
   }
@@ -3676,11 +3716,14 @@ export class GameScene extends Phaser.Scene {
     on('hud-revive-btn', () => this.attemptRevive());
     on('hud-restart-btn', () => this.restartRun());
     on('hud-finish-btn', () => this.exitToHub());
-            on('hud-retry-boss-btn', () => {
-      saveManager.flush();
-      this.scene.restart({ mode: 'adventure', adventure: { sector: Math.min(5, this.sector + 1), wave: 1 } });
+    on('hud-next-sector-btn', () => {
+      const nextSector = Math.min(5, this.sector + 1);
+      const state = saveManager.getState();
+      state.adventure.sector = nextSector;
+      state.adventure.wave = 1;
+      saveManager.persist(state);
+      this.scene.restart({ mode: 'adventure', adventure: { sector: nextSector, wave: 1 } });
     });
-
   }
 
   private cleanupScene(): void {
@@ -4036,8 +4079,13 @@ export class GameScene extends Phaser.Scene {
   private restartRun(): void {
     saveManager.flush();
     if (this.mode === 'adventure') {
-      saveManager.getState().adventure.wave = 1;
-      this.scene.restart({ mode: 'adventure' });
+      // Dying on the boss retries the boss; dying on a wave restarts the sector.
+      const wave = this.diedOnBoss ? ADVENTURE_WAVES_PER_SECTOR + 1 : 1;
+      const state = saveManager.getState();
+      state.adventure.sector = this.sector;
+      state.adventure.wave = wave;
+      saveManager.persist(state);
+      this.scene.restart({ mode: 'adventure', adventure: { sector: this.sector, wave } });
     } else {
       this.scene.restart({ mode: this.mode });
     }
