@@ -16,48 +16,22 @@ import {
   UpgradeId
 } from '../types/game';
 import { getLocalDateKey } from '../data/dailies';
+import { ABILITIES } from '../data/abilities';
 import { BOSSES } from '../data/bosses';
 import { ENEMY_LIST } from '../data/enemies';
 import { allEnemyVariants } from '../data/enemyVariants';
 import { PROJECTILES } from '../data/projectiles';
 import { SHIPS } from '../data/ships';
+import { TRAILS } from '../data/trails';
+import { UPGRADES } from '../data/upgrades';
 
 const STORAGE_KEY = 'starfall_save_v1';
 const CURRENT_VERSION = 1;
 
-const ALL_UPGRADE_IDS: UpgradeId[] = [
-  'maxHealth',
-  'maxShield',
-  'weaponDamage',
-  'firingSpeed',
-  'moveSpeed',
-  'coinBonus',
-  'powerUpLuck',
-  'shieldRegen',
-  'critChance',
-  'abilityCooldown',
-  'bulletBuster',
-  'magnetRange',
-  'shieldReduction'
-];
-
-const ALL_ABILITY_IDS: AbilityId[] = [
-  'doubleShot',
-  'laserCannon',
-  'energyShield',
-  'empBlast',
-  'overdrive',
-  'missileBarrage',
-  'chronoField',
-  'plasmaOrbital',
-  'nanoRepair',
-  'bulletEater',
-  'starfallRain',
-  'tripleSpread',
-  'gravityWell',
-  'phaseDash',
-  'nuke'
-];
+// Derived from the data files, so a new upgrade or ability is never dropped by
+// the save sanitizer (an older hard-coded list silently deleted purchases).
+const ALL_UPGRADE_IDS: UpgradeId[] = UPGRADES.map((u) => u.id);
+const ALL_ABILITY_IDS: AbilityId[] = ABILITIES.map((a) => a.id);
 
 const ALL_PROJECTILE_IDS: ProjectileId[] = PROJECTILES.map((p) => p.id);
 const ENEMY_IDS = new Set([
@@ -152,25 +126,16 @@ export function createDefaultSave(): SaveDataV1 {
     coins: 150,
     selectedShipId: 'vanguard',
     unlockedShips: ['vanguard'],
-    upgrades: {
-      maxHealth: 0,
-      maxShield: 0,
-      weaponDamage: 0,
-      firingSpeed: 0,
-      moveSpeed: 0,
-      coinBonus: 0,
-      powerUpLuck: 0,
-      shieldRegen: 0,
-      critChance: 0,
-      abilityCooldown: 0,
-      bulletBuster: 0,
-      magnetRange: 0,
-      shieldReduction: 0
-    },
+    upgrades: UPGRADES.reduce((acc, up) => {
+      acc[up.id] = 0;
+      return acc;
+    }, {} as Record<UpgradeId, number>),
     unlockedAbilities: ['doubleShot'],
     equippedAbilities: ['doubleShot'],
     unlockedCosmetics: ['default_cyan'],
     selectedCosmeticId: 'default_cyan',
+    unlockedTrails: ['ion_default'],
+    selectedTrailId: 'ion_default',
     unlockedProjectiles: ['standard'],
     selectedProjectileId: 'standard',
     unlockedBulletTints: ['standard'],
@@ -264,6 +229,15 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     typeof obj.selectedCosmeticId === 'string' && unlockedCosmetics.includes(obj.selectedCosmeticId)
       ? obj.selectedCosmeticId
       : 'default_cyan';
+
+  const rawTrails = Array.isArray(obj.unlockedTrails) ? obj.unlockedTrails : [];
+  const unlockedTrails = Array.from(
+    new Set(['ion_default', ...rawTrails.filter((t): t is string => typeof t === 'string')])
+  ).filter((id) => TRAILS.some((t) => t.id === id));
+  const selectedTrailId =
+    typeof obj.selectedTrailId === 'string' && unlockedTrails.includes(obj.selectedTrailId)
+      ? obj.selectedTrailId
+      : 'ion_default';
 
   const rawProjectiles = Array.isArray(obj.unlockedProjectiles)
     ? obj.unlockedProjectiles
@@ -489,6 +463,8 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     equippedAbilities,
     unlockedCosmetics,
     selectedCosmeticId,
+    unlockedTrails,
+    selectedTrailId,
     unlockedProjectiles,
     selectedProjectileId,
     unlockedBulletTints,

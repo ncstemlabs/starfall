@@ -126,6 +126,28 @@ export const UPGRADES: UpgradeConfig[] = [
     unlockWave: 5
   },
   {
+    id: 'abilityDuration',
+    name: 'Flux Capacitor',
+    description: 'Extends how long every active ability stays on.',
+    maxLevel: 6,
+    baseCost: 260,
+    costGrowth: 1.62,
+    perLevelValue: 8,
+    unitLabel: '+8% TIME',
+    unlockWave: 7
+  },
+  {
+    id: 'critDamage',
+    name: 'Overkill Lens',
+    description: 'Critical hits deal even more damage.',
+    maxLevel: 6,
+    baseCost: 280,
+    costGrowth: 1.68,
+    perLevelValue: 10,
+    unitLabel: '+10% CRIT DMG',
+    unlockWave: 9
+  },
+  {
     id: 'powerUpLuck',
     name: 'Drop Harmonic',
     description: 'Increases chance of enemies and turrets dropping power-ups.',

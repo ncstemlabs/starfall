@@ -289,6 +289,48 @@ export const SHIPS: ShipConfig[] = [
     primaryColor: '#2dd4bf',
     accentColor: '#ffffff',
     engineColor: '#5eead4'
+  },
+  {
+    id: 'corsair',
+    name: 'Nebula Corsair',
+    role: 'Rift Raider',
+    shipClass: 'interceptor',
+    description: 'A long-winged raider built for fast dives through rift fire. Six power slots.',
+    special: '6 power slots with high speed and damage.',
+    cost: 6500,
+    unlockWave: 20,
+    baseHp: 150,
+    baseShield: 190,
+    moveSpeed: 390,
+    damage: 26,
+    fireIntervalMs: 140,
+    armor: 0.16,
+    shieldReduction: 0.16,
+    abilitySlots: 6,
+    primaryColor: '#a855f7',
+    accentColor: '#f0abfc',
+    engineColor: '#c084fc'
+  },
+  {
+    id: 'warden',
+    name: 'Chrono Warden',
+    role: 'Time Bastion',
+    shipClass: 'support',
+    description: 'A rounded fortress hull that bends incoming fire around its core shields.',
+    special: '6 power slots. Very high shields and armor.',
+    cost: 9800,
+    unlockWave: 26,
+    baseHp: 200,
+    baseShield: 245,
+    moveSpeed: 295,
+    damage: 25,
+    fireIntervalMs: 158,
+    armor: 0.3,
+    shieldReduction: 0.22,
+    abilitySlots: 6,
+    primaryColor: '#2dd4bf',
+    accentColor: '#ccfbf1',
+    engineColor: '#5eead4'
   }
 ];
 

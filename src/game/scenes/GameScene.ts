@@ -9,6 +9,7 @@ import { getBulletTint } from '../../data/bulletTints';
 import { getDailyForDate, type DailyModifier } from '../../data/dailies';
 import { getProjectileById } from '../../data/projectiles';
 import { getShipById } from '../../data/ships';
+import { getTrailById } from '../../data/trails';
 import { getUpgradeConfig } from '../../data/upgrades';
 import { saveManager } from '../../storage/saveManager';
 import {
@@ -331,7 +332,10 @@ export class GameScene extends Phaser.Scene {
 
   // Upgrade cached combat modifiers
   private critChance = 0;
+  private critMultiplier = 2;
   private bulletBusterMult = 1;
+  private mines: { sprite: Phaser.GameObjects.Arc; remainingMs: number; armMs: number }[] = [];
+  private visibilityHandler: (() => void) | null = null;
   private passiveMagnetRadius = 0;
 
   private runCoinsEarned = 0;
@@ -525,6 +529,8 @@ export class GameScene extends Phaser.Scene {
     const shRegenUp = getUpgradeConfig('shieldRegen');
     const critUp = getUpgradeConfig('critChance');
     const cdUp = getUpgradeConfig('abilityCooldown');
+    const durUp = getUpgradeConfig('abilityDuration');
+    const critDmgUp = getUpgradeConfig('critDamage');
     const flakUp = getUpgradeConfig('bulletBuster');
     const magUp = getUpgradeConfig('magnetRange');
 
@@ -547,12 +553,15 @@ export class GameScene extends Phaser.Scene {
     const shieldRegenPerSec = this.mode === 'bossRush' ? shieldRegenBase + 1.2 : shieldRegenBase;
 
     this.critChance = Math.min(0.4, ((state.upgrades.critChance ?? 0) * critUp.perLevelValue) / 100);
+    this.critMultiplier = 2 + ((state.upgrades.critDamage ?? 0) * critDmgUp.perLevelValue) / 100;
     this.bulletBusterMult = 1 + ((state.upgrades.bulletBuster ?? 0) * flakUp.perLevelValue) / 100;
     this.passiveMagnetRadius = (state.upgrades.magnetRange ?? 0) * magUp.perLevelValue;
     const cooldownScale = Math.max(
       0.62,
       1 - ((state.upgrades.abilityCooldown ?? 0) * cdUp.perLevelValue) / 100
     );
+    const durationScale = 1 + ((state.upgrades.abilityDuration ?? 0) * durUp.perLevelValue) / 100;
+    const trail = getTrailById(state.selectedTrailId);
 
     this.player = new PlayerShip(
       this,
@@ -570,7 +579,8 @@ export class GameScene extends Phaser.Scene {
     const shipTexKey = getShipCosmeticTextureKey(this, shipCfg, cosCfg);
     this.player.sprite.setTexture(shipTexKey);
     this.player.sprite.clearTint();
-    this.player.setThrusterColor(cosCfg.trailColor);
+    this.player.setThrusterColor(trail.color);
+    this.player.setThrusterScale(trail.size);
 
     this.playerLaserGfx = this.add.graphics().setDepth(11);
     this.playerLaserTickMs = 0;
@@ -637,7 +647,8 @@ export class GameScene extends Phaser.Scene {
     if (this.mode === 'adventure') this.initHazards();
     this.abilities = new AbilityController(
       runEquipped.slice(0, Math.max(1, shipCfg.abilitySlots)),
-      cooldownScale
+      cooldownScale,
+      durationScale
     );
     this.waveMgr = new WaveManager();
     if (isTraining) {
@@ -650,6 +661,15 @@ export class GameScene extends Phaser.Scene {
 
     this.setupInputs();
     this.createHudOverlay();
+
+    // Quality of life: leaving the tab pauses the run instead of letting the
+    // ship die in the background.
+    this.visibilityHandler = () => {
+      if (document.visibilityState === 'hidden' && !this.isPaused && !this.isGameOver) {
+        this.togglePause();
+      }
+    };
+    document.addEventListener('visibilitychange', this.visibilityHandler);
 
     const onResize = (gameSize: Phaser.Structs.Size) => {
       this.bg?.resize(gameSize.width, gameSize.height);
@@ -1278,6 +1298,7 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayerWeapons(dtMs, state.settings.autoFire);
     this.updatePlayerLaserBeam(dtMs);
     this.updateOrbitalDrones(dtMs);
+    this.updateMines(dtMs);
 
     // Wave spawning & transition, or free-play spawning in training.
     if (this.mode === 'training') {
@@ -1734,7 +1755,7 @@ export class GameScene extends Phaser.Scene {
 
     const isCrit = this.critChance > 0 && Math.random() < this.critChance;
     const baseDmg = Math.round(
-      this.player.baseDamage * projCfg.damageMult * dmgMult * (isCrit ? 2 : 1)
+      this.player.baseDamage * projCfg.damageMult * dmgMult * (isCrit ? this.critMultiplier : 1)
     );
     const interval = Math.max(
       55,
@@ -2001,6 +2022,13 @@ export class GameScene extends Phaser.Scene {
       );
       this.triggerShockwave(px, py, 0x38bdf8);
       this.spawnBurst(px, py, 0x38bdf8, 18);
+    } else if (activated === 'vampiricRounds') {
+      this.triggerShockwave(px, py, 0xe11d48);
+      this.spawnBurst(px, py, 0xe11d48, 20);
+      this.showChallengeBanner('VAMPIRIC ROUNDS', 'Every kill repairs 3% of your hull for 8s.', 2400, '#e11d48');
+    } else if (activated === 'minefield') {
+      this.dropMines();
+      this.showChallengeBanner('MINEFIELD', 'Three mines armed. They blast hulls and enemy fire.', 2400, '#f59e0b');
     } else if (activated === 'fireBreath') {
       this.triggerShockwave(px, py, 0xfb923c);
       this.spawnBurst(px, py, 0xfb923c, 22);
@@ -2778,6 +2806,79 @@ export class GameScene extends Phaser.Scene {
     soundEngine.playExplosion(false);
   }
 
+  /** Minefield: three armed mines around the hull. */
+  private dropMines(): void {
+    for (let i = 0; i < 3; i++) {
+      const x = Phaser.Math.Clamp(this.player.sprite.x + (i - 1) * 54, 30, this.scale.width - 30);
+      const y = Phaser.Math.Clamp(this.player.sprite.y + (i === 1 ? 44 : 14), 80, this.scale.height - 60);
+      const sprite = this.add
+        .circle(x, y, 12, 0xf59e0b, 0.28)
+        .setStrokeStyle(2, 0xfde68a, 0.9)
+        .setDepth(7);
+      this.mines.push({ sprite, remainingMs: 9000, armMs: 260 });
+    }
+    this.triggerShockwave(this.player.sprite.x, this.player.sprite.y, 0xf59e0b);
+  }
+
+  private updateMines(dtMs: number): void {
+    if (this.mines.length === 0) return;
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const mine = this.mines[i];
+      mine.remainingMs -= dtMs;
+      mine.armMs = Math.max(0, mine.armMs - dtMs);
+      mine.sprite.setAlpha(0.2 + Math.abs(Math.sin(this.time.now / 180 + i)) * 0.14);
+      if (mine.remainingMs <= 0) {
+        mine.sprite.destroy();
+        this.mines.splice(i, 1);
+        continue;
+      }
+      if (mine.armMs > 0) continue;
+      let trigger = false;
+      this.enemies.forEachActive((enemy) => {
+        if (Math.hypot(enemy.sprite.x - mine.sprite.x, enemy.sprite.y - mine.sprite.y) < 36) trigger = true;
+      });
+      if (!trigger) {
+        this.enemyBullets.forEachActive((b) => {
+          if (Math.hypot(b.sprite.x - mine.sprite.x, b.sprite.y - mine.sprite.y) < 26) trigger = true;
+        });
+      }
+      if (!trigger) {
+        for (const rt of this.bossRuntimes) {
+          if (rt.boss.active && Math.hypot(rt.boss.sprite.x - mine.sprite.x, rt.boss.sprite.y - mine.sprite.y) < rt.boss.radius + 20) trigger = true;
+        }
+      }
+      if (trigger) {
+        this.detonateMine(mine.sprite.x, mine.sprite.y);
+        mine.sprite.destroy();
+        this.mines.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateMine(x: number, y: number): void {
+    const radius = 104;
+    const dmg = Math.max(30, Math.round(this.player.baseDamage * 2.4));
+    this.enemies.forEachActive((enemy) => {
+      if (Math.hypot(enemy.sprite.x - x, enemy.sprite.y - y) <= radius) this.damageEnemy(enemy, dmg);
+    });
+    this.turrets.forEachActive((turret) => {
+      if (Math.hypot(turret.sprite.x - x, turret.sprite.y - y) <= radius) this.damageTurret(turret, dmg);
+    });
+    this.enemyBullets.forEachActive((b) => {
+      if (Math.hypot(b.sprite.x - x, b.sprite.y - y) <= radius) b.deactivate();
+    });
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      if (Math.hypot(boss.sprite.x - x, boss.sprite.y - y) <= radius + boss.radius) {
+        this.damageBoss(dmg, boss);
+      }
+    }
+    this.triggerShockwave(x, y, 0xf59e0b);
+    this.spawnBurst(x, y, 0xf59e0b, 22);
+    soundEngine.playExplosion(false);
+  }
+
   private updateFallout(dtMs: number): void {
     this.falloutTimeMs = Math.max(0, this.falloutTimeMs - dtMs);
     for (let i = this.falloutZones.length - 1; i >= 0; i--) {
@@ -3513,6 +3614,13 @@ export class GameScene extends Phaser.Scene {
       this.waveMgr.defeatedCount += 1;
       this.runEnemiesDefeated += 1;
       this.awardKill(enemy);
+      if (this.abilities.isActive('vampiricRounds')) {
+        this.player.hp = Math.min(
+          this.player.maxHp,
+          this.player.hp + Math.round(this.player.maxHp * 0.03)
+        );
+        this.spawnBurst(ex, ey, 0xe11d48, 4);
+      }
       if (this.mode === 'timeAttack') {
         this.taKills[enemy.config.name] = (this.taKills[enemy.config.name] ?? 0) + 1;
         this.taCombo += 1;
@@ -4530,6 +4638,12 @@ export class GameScene extends Phaser.Scene {
     this.nukeChainMs = 0;
     this.nukeChainTickMs = 0;
     this.bossBurns.clear();
+    for (const mine of this.mines) mine.sprite.destroy();
+    this.mines = [];
+    if (this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
     for (const d of this.droneSprites) d.destroy();
     this.droneSprites = [];
     this.playerBullets?.releaseAll();

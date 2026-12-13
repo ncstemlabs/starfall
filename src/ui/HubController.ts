@@ -6,9 +6,10 @@ import { BOSSES } from '../data/bosses';
 import { COSMETICS } from '../data/cosmetics';
 import { BULLET_TINTS, getBulletTint } from '../data/bulletTints';
 import { getDailyForDate, msUntilNextDay } from '../data/dailies';
-import { ENEMY_LIST } from '../data/enemies';
+import { ENEMIES, ENEMY_LIST } from '../data/enemies';
 import { PROJECTILES } from '../data/projectiles';
 import { SHIPS } from '../data/ships';
+import { TRAILS, getTrailById } from '../data/trails';
 import { UPGRADES, getUpgradeCost } from '../data/upgrades';
 import { getMasteryLevel, getMasteryProgress, getMasteryTitle, MASTERY_REWARDS } from '../progression/mastery';
 import { saveManager } from '../storage/saveManager';
@@ -48,6 +49,7 @@ type HubTab =
   | 'upgrades'
   | 'abilities'
   | 'cosmetics'
+  | 'trails'
   | 'codex'
   | 'daily'
   | 'training'
@@ -62,6 +64,7 @@ const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar' | 'landing'>, string> = 
   upgrades: 'UPGRADES',
   abilities: 'POWER-UPS',
   cosmetics: 'PAINT BAY',
+  trails: 'TRAILS',
   codex: 'CODEX',
   daily: 'DAILY',
   training: 'TRAINING',
@@ -568,6 +571,7 @@ export class HubController {
       { tab: 'upgrades', icon: UI_ICONS.menuUpgrades, label: 'UPGRADES', sub: 'ARMORY', tone: 'cmd-green' },
       { tab: 'codex', icon: UI_ICONS.codex, label: 'CODEX', sub: `${codexFound}/${CODEX_ENTRIES.length}`, tone: 'cmd-slate' },
       { tab: 'cosmetics', icon: UI_ICONS.menuSkins, label: 'SKINS', sub: 'PAINT BAY', tone: 'cmd-magenta' },
+      { tab: 'trails', icon: UI_ICONS.trail, label: 'TRAILS', sub: `${state.unlockedTrails.length}/${TRAILS.length}`, tone: 'cmd-cyan' },
       { tab: 'stats', icon: UI_ICONS.menuStats, label: 'RECORDS', sub: `BEST W${state.stats.highestWave}`, tone: 'cmd-orange' },
       { tab: 'daily', icon: UI_ICONS.daily, label: 'DAILY', sub: state.daily.claimed ? 'CLAIMED' : 'READY', tone: 'cmd-gold' },
       { tab: 'settings', icon: UI_ICONS.menuOptions, label: 'OPTIONS', sub: 'SYSTEM', tone: 'cmd-slate' }
@@ -659,6 +663,8 @@ export class HubController {
         return this.renderAbilities();
       case 'cosmetics':
         return this.renderCosmetics();
+      case 'trails':
+        return this.renderTrails();
       case 'codex':
         return this.renderCodex();
       case 'daily':
@@ -1039,6 +1045,75 @@ export class HubController {
       </section>`;
   }
 
+  /** Switch between the two cosmetic bays (paint and engine trails). */
+  private renderBaySwitch(active: 'cosmetics' | 'trails'): string {
+    return `<div class="bay-switch">
+      <button class="bay-chip ${active === 'cosmetics' ? 'is-active' : ''}" data-goto-tab="cosmetics">PAINT BAY</button>
+      <button class="bay-chip ${active === 'trails' ? 'is-active' : ''}" data-goto-tab="trails">TRAILS</button>
+    </div>`;
+  }
+
+  private renderTrails(): string {
+    const state = saveManager.getState();
+    const equipped = getTrailById(state.selectedTrailId);
+
+    const cards = TRAILS.map((trail) => {
+      const owned = state.unlockedTrails.includes(trail.id);
+      const selected = state.selectedTrailId === trail.id;
+      const waveMet = !trail.unlockWave || state.stats.highestWave >= trail.unlockWave;
+      const canAfford = !owned && waveMet && state.coins >= trail.cost;
+
+      let stateClass = 'state-locked-poor';
+      if (selected) stateClass = 'state-selected';
+      else if (owned) stateClass = 'state-unlocked';
+      else if (canAfford) stateClass = 'state-locked-affordable';
+
+      const reqHtml =
+        !owned && trail.unlockWave
+          ? `<div class="req-tag ${waveMet ? 'met' : 'unmet'}">REQ WAVE ${trail.unlockWave}</div>`
+          : '';
+
+      let actionHtml = '';
+      if (selected) {
+        actionHtml = `<button class="item-btn selected-btn" disabled>EQUIPPED</button>`;
+      } else if (owned) {
+        actionHtml = `<button class="item-btn select-btn" data-select-trail="${trail.id}">EQUIP TRAIL</button>`;
+      } else if (trail.cost === 0) {
+        actionHtml = `<button class="item-btn select-btn" data-select-trail="${trail.id}">CLAIM FREE</button>`;
+      } else {
+        actionHtml = `<button class="item-btn purchase-btn" data-buy-trail="${trail.id}" ${canAfford ? '' : 'disabled'}>
+          <span class="mini-coin"></span>
+          <span>${trail.cost} • BUY</span>
+        </button>`;
+      }
+
+      return `
+        <article class="shop-card ${stateClass}">
+          <div class="shop-card-top">
+            <h3>${trail.name}</h3>
+            <span class="status-tag">${selected ? 'ACTIVE' : owned ? 'OWNED' : 'LOCKED'}</span>
+          </div>
+          <div class="trail-swatch" style="--trail:${trail.color}"><i style="transform:scaleX(${trail.size})"></i></div>
+          <p class="card-desc">${trail.description}</p>
+          ${reqHtml}
+          <div class="shop-card-footer">${actionHtml}</div>
+        </article>`;
+    }).join('');
+
+    return `<section class="scroll-pane">
+      ${this.renderBaySwitch('trails')}
+      <div class="trail-banner panel-card">
+        <div class="trail-banner-art" style="--trail:${equipped.color}"><span></span></div>
+        <div>
+          <strong>EQUIPPED: ${equipped.name}</strong>
+          <p class="muted-text">${equipped.description}</p>
+          <p class="muted-text">Trails are cosmetic only. They never change speed, damage or hitboxes.</p>
+        </div>
+      </div>
+      <div class="shop-grid">${cards}</div>
+    </section>`;
+  }
+
   private renderCosmetics(): string {
     const state = saveManager.getState();
     const freeTestMode = BALANCE.TEMP_FREE_SKINS_FOR_TESTING;
@@ -1117,7 +1192,7 @@ export class HubController {
       `;
     }).join('');
 
-    return `<section class="scroll-pane shop-grid">${previewNotice}${testNotice}${html}</section>`;
+    return `<section class="scroll-pane">${this.renderBaySwitch('cosmetics')}${previewNotice}${testNotice}<div class="shop-grid">${html}</div></section>`;
   }
 
   private renderCodex(): string {
@@ -1700,6 +1775,16 @@ export class HubController {
           <div class="campaign-bar"><i style="width:${inspectedDone ? 100 : inspectedCurrent ? Math.min(100, Math.round((Math.min(adv.wave, ADVENTURE_WAVES_PER_SECTOR) / ADVENTURE_WAVES_PER_SECTOR) * 100)) : 0}%"></i></div>
         </div>
         <p>${inspected.briefing}</p>
+        <div class="sector-roster">
+          <span class="roster-label">SECTOR HOSTILES</span>
+          ${inspected.enemyPool
+            .map((id) => {
+              const cfg = ENEMIES[id];
+              if (!cfg) return '';
+              return `<span class="hostile-chip"><i style="background:${cfg.primaryColor}"></i>${cfg.name}</span>`;
+            })
+            .join('')}
+        </div>
         <div class="campaign-boss">
           <span class="status-tag">BOSS</span>
           <strong>${sectorBossName(inspected.index, state.adventure.finalBossRevealed)}</strong>
@@ -2211,6 +2296,55 @@ export class HubController {
           soundEngine.playClick();
           this.render();
         }
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-goto-tab]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const tab = btn.dataset.gotoTab;
+        if (tab === 'cosmetics' || tab === 'trails') {
+          this.activeTab = tab;
+          soundEngine.playClick();
+          this.render();
+        }
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-buy-trail]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.buyTrail;
+        const trail = TRAILS.find((t) => t.id === id);
+        const state = saveManager.getState();
+        if (!trail || state.unlockedTrails.includes(trail.id)) return;
+        if (trail.unlockWave && state.stats.highestWave < trail.unlockWave) return;
+        if (state.coins < trail.cost) return;
+        state.coins -= trail.cost;
+        state.unlockedTrails.push(trail.id);
+        state.selectedTrailId = trail.id;
+        evaluateAchievements(state);
+        saveManager.persist(state);
+        soundEngine.playPurchase();
+        this.render();
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-select-trail]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.selectTrail;
+        const state = saveManager.getState();
+        if (!id) return;
+        if (!state.unlockedTrails.includes(id)) {
+          const trail = TRAILS.find((t) => t.id === id);
+          if (!trail || trail.cost > 0) return;
+          state.unlockedTrails.push(id);
+        }
+        state.selectedTrailId = id;
+        saveManager.persist(state);
+        soundEngine.playClick();
+        this.render();
       };
     });
 

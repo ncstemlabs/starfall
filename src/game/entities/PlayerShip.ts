@@ -76,6 +76,11 @@ export class PlayerShip {
     this.thruster.setTint(parseInt(hex.replace('#', ''), 16));
   }
 
+  /** Trail size comes from the equipped trail, so each one reads differently. */
+  public setThrusterScale(scale: number): void {
+    this.thruster.setScale(Math.max(0.6, Math.min(1.8, scale)));
+  }
+
   public triggerMuzzleFlash(): void {
     this.muzzleTimerMs = 45;
     this.muzzleFlash.setPosition(this.sprite.x, this.sprite.y - 24);

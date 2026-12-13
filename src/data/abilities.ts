@@ -206,6 +206,28 @@ export const ABILITIES: AbilityConfig[] = [
     unlockWave: 7
   },
   {
+    id: 'vampiricRounds',
+    name: 'Vampiric Rounds',
+    description: 'For 8s every kill repairs 3% of your hull.',
+    cost: 3800,
+    durationMs: 8000,
+    cooldownMs: 26000,
+    keyHint: 'P2',
+    accentColor: '#e11d48',
+    unlockWave: 11
+  },
+  {
+    id: 'minefield',
+    name: 'Minefield',
+    description: 'Drops 3 proximity mines that blast hulls and enemy shots for 9s.',
+    cost: 4000,
+    durationMs: 9000,
+    cooldownMs: 24000,
+    keyHint: 'P3',
+    accentColor: '#f59e0b',
+    unlockWave: 13
+  },
+  {
     id: 'nuke',
     name: 'NUKE',
     description: 'Ultimate. Chain explosions for 5s. Kills every normal hull and batters bosses.',

@@ -11,7 +11,9 @@ export type UpgradeId =
   | 'abilityCooldown'
   | 'bulletBuster'
   | 'magnetRange'
-  | 'shieldReduction';
+  | 'shieldReduction'
+  | 'abilityDuration'
+  | 'critDamage';
 
 export type AbilityId =
   | 'doubleShot'
@@ -33,7 +35,9 @@ export type AbilityId =
   | 'shieldSurge'
   | 'afterburner'
   | 'fireBreath'
-  | 'rearGuard';
+  | 'rearGuard'
+  | 'vampiricRounds'
+  | 'minefield';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -58,7 +62,12 @@ export type EnemyTypeId =
   | 'summoner'
   | 'hunter'
   | 'guard'
-  | 'kamikaze';
+  | 'kamikaze'
+  | 'picket'
+  | 'wisp'
+  | 'riftling'
+  | 'spitter'
+  | 'relic';
 
 /** Wave-gated strength tier of a hull. V1 is the base version. */
 export type EnemyVariant = 1 | 2 | 3 | 4;
@@ -292,6 +301,17 @@ export interface CosmeticPalette {
   projectileColor: string;
 }
 
+export interface TrailPalette {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  unlockWave?: number;
+  color: string;
+  /** Thruster scale, so each trail has its own silhouette. */
+  size: number;
+}
+
 export interface AchievementDef {
   id: string;
   title: string;
@@ -371,6 +391,8 @@ export interface SaveDataV1 {
   equippedAbilities: AbilityId[];
   unlockedCosmetics: string[];
   selectedCosmeticId: string;
+  unlockedTrails: string[];
+  selectedTrailId: string;
   unlockedProjectiles: ProjectileId[];
   selectedProjectileId: ProjectileId;
   unlockedBulletTints: string[];

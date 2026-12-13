@@ -8,6 +8,7 @@ import { HubController } from '../../ui/HubController';
 import { IntroScreen } from '../../ui/IntroScreen';
 import { getModeDef } from '../../data/modes';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
+import { getTrailById } from '../../data/trails';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
 
 /** The cinematic opening plays once per page load. */
@@ -55,12 +56,14 @@ export class HubScene extends Phaser.Scene {
 
     const shipCfg = getShipById(state.selectedShipId);
     const cosCfg = getCosmeticById(state.selectedCosmeticId);
+    const trailCfg = getTrailById(state.selectedTrailId);
     const shipTexKey = getShipCosmeticTextureKey(this, shipCfg, cosCfg);
 
     this.previewThruster = this.add
       .sprite(padX, padY + 40, 'thruster_0')
       .setScale(1.7)
-      .setTint(parseInt(cosCfg.trailColor.replace('#', ''), 16))
+      .setTint(parseInt(trailCfg.color.replace('#', ''), 16))
+      .setScale(1.7 * trailCfg.size)
       .setDepth(4);
 
     this.previewShip = this.add
@@ -196,6 +199,7 @@ export class HubScene extends Phaser.Scene {
     if (this.previewShip && this.previewShip.active) {
       const shipCfg = getShipById(state.selectedShipId);
       const cosCfg = getCosmeticById(this.ui?.getPreviewCosmeticId() ?? state.selectedCosmeticId);
+      const trailCfg = getTrailById(state.selectedTrailId);
       const texKey = getShipCosmeticTextureKey(this, shipCfg, cosCfg);
       if (this.previewShip.texture.key !== texKey) {
         this.previewShip.setTexture(texKey);
@@ -210,7 +214,8 @@ export class HubScene extends Phaser.Scene {
           this.thrusterFrame = 1 - this.thrusterFrame;
           this.previewThruster.setTexture(this.thrusterFrame === 0 ? 'thruster_0' : 'thruster_1');
         }
-        this.previewThruster.setTint(parseInt(cosCfg.trailColor.replace('#', ''), 16));
+        this.previewThruster.setTint(parseInt(trailCfg.color.replace('#', ''), 16));
+        this.previewThruster.setScale(trailCfg.size);
         this.previewThruster.setPosition(cx, baseY + bob + 40);
       }
     }

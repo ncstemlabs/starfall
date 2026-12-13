@@ -118,6 +118,39 @@ export const COSMETICS: CosmeticPalette[] = [
     accentColor: '#818cf8',
     trailColor: '#c4b5fd',
     projectileColor: '#e0e7ff'
+  },
+  {
+    id: 'aurora_veil',
+    name: 'Aurora Veil',
+    description: 'Green-cyan curtains of light wrapped around a pale hull.',
+    cost: 18000,
+    unlockWave: 45,
+    hullColor: '#ecfeff',
+    accentColor: '#2dd4bf',
+    trailColor: '#5eead4',
+    projectileColor: '#a7f3d0'
+  },
+  {
+    id: 'marshal_red',
+    name: 'Marshal Red',
+    description: 'Fleet marshal paint: deep red, white trim, gold bolts.',
+    cost: 22000,
+    unlockWave: 50,
+    hullColor: '#fff1f2',
+    accentColor: '#be123c',
+    trailColor: '#fb7185',
+    projectileColor: '#fecdd3'
+  },
+  {
+    id: 'eventide',
+    name: 'Eventide',
+    description: 'Dusk blue hull with a soft lavender engine glow.',
+    cost: 26000,
+    unlockWave: 55,
+    hullColor: '#e0e7ff',
+    accentColor: '#4f46e5',
+    trailColor: '#c4b5fd',
+    projectileColor: '#e0e7ff'
   }
 ];
 

@@ -256,7 +256,13 @@ function baseWeight(id: EnemyTypeId, wave: number): number {
     summoner: 2,
     hunter: 6,
     guard: 2,
-    kamikaze: 5
+    kamikaze: 5,
+    // Sector signature hulls only appear inside their own campaign pool.
+    picket: 9,
+    wisp: 9,
+    riftling: 7,
+    spitter: 6,
+    relic: 5
   };
   const base = table[id] ?? 5;
   // Later waves favour the dangerous hulls.
