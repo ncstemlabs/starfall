@@ -25,6 +25,8 @@ export class Enemy implements Poolable {
   public dropChance = 0.1;
   public radius = 16;
   public reducedFlashing = false;
+  public movementEnabled = true;
+  public shootingEnabled = true;
 
   private spawnX = 0;
   private elapsedSec = 0;
@@ -46,7 +48,9 @@ export class Enemy implements Poolable {
     hpScale: number,
     speedScale: number,
     fireIntervalScale = 1,
-    projectileSpeedScale = 1
+    projectileSpeedScale = 1,
+    movementEnabled = true,
+    shootingEnabled = true
   ): void {
     this.config = config;
     this.maxHp = Math.max(1, Math.round(config.hp * hpScale));
@@ -58,6 +62,8 @@ export class Enemy implements Poolable {
     this.radius = config.radius;
     this.fireIntervalScale = Math.max(0.42, fireIntervalScale);
     this.projectileSpeedScale = Math.max(1, projectileSpeedScale);
+    this.movementEnabled = movementEnabled;
+    this.shootingEnabled = shootingEnabled;
 
     this.spawnX = x;
     this.elapsedSec = 0;
@@ -105,40 +111,41 @@ export class Enemy implements Poolable {
     }
     const effDtMs = dtMs * timeScale;
     const dtSec = effDtMs / 1000;
+    const moveDt = this.movementEnabled ? dtSec : 0;
     this.elapsedSec += dtSec;
 
     switch (this.config.movement) {
       case 'zigzag': {
-        this.sprite.y += this.speed * 0.72 * dtSec;
+        this.sprite.y += this.speed * 0.72 * moveDt;
         this.sprite.x = this.spawnX + Math.sin(this.elapsedSec * 3.9) * 74;
         break;
       }
       case 'circle': {
-        this.sprite.y += this.speed * 0.5 * dtSec;
-        this.sprite.x += Math.cos(this.elapsedSec * 3.1) * this.speed * 1.25 * dtSec;
+        this.sprite.y += this.speed * 0.5 * moveDt;
+        this.sprite.x += Math.cos(this.elapsedSec * 3.1) * this.speed * 1.25 * moveDt;
         break;
       }
       case 'dive': {
         const diveFactor = this.elapsedSec > 1.1 ? 1.8 : 0.72;
-        this.sprite.y += this.speed * diveFactor * dtSec;
-        this.sprite.x += Math.sin(this.elapsedSec * 2.4) * 62 * dtSec;
+        this.sprite.y += this.speed * diveFactor * moveDt;
+        this.sprite.x += Math.sin(this.elapsedSec * 2.4) * 62 * moveDt;
         break;
       }
       case 'swarm': {
-        this.sprite.y += this.speed * 0.9 * dtSec;
-        this.sprite.x += Math.sin(this.elapsedSec * 7.2) * 125 * dtSec;
+        this.sprite.y += this.speed * 0.9 * moveDt;
+        this.sprite.x += Math.sin(this.elapsedSec * 7.2) * 125 * moveDt;
         break;
       }
       case 'track': {
-        this.sprite.y += this.speed * 0.55 * dtSec;
+        this.sprite.y += this.speed * 0.55 * moveDt;
         const dx = playerX - this.sprite.x;
-        this.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), this.speed * 0.9 * dtSec);
+        this.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), this.speed * 0.9 * moveDt);
         break;
       }
       case 'straight':
       default: {
-        this.sprite.y += this.baseVy * 0.78 * dtSec;
-        this.sprite.x += this.baseVx * dtSec;
+        this.sprite.y += this.baseVy * 0.78 * moveDt;
+        this.sprite.x += this.baseVx * moveDt;
         break;
       }
     }
@@ -153,7 +160,7 @@ export class Enemy implements Poolable {
       this.baseVx = -(Math.abs(this.baseVx) || 60);
     }
 
-    if (this.sprite.y > boundsHeight + 28) {
+    if (this.movementEnabled && this.sprite.y > boundsHeight + 28) {
       this.sprite.y = -24;
       this.sprite.x = Phaser.Math.Clamp(
         playerX + Phaser.Math.Between(-120, 120),
@@ -164,6 +171,7 @@ export class Enemy implements Poolable {
     }
 
     // Firing logic
+    if (!this.shootingEnabled) return;
     this.fireTimerMs -= effDtMs;
     if (this.fireTimerMs <= 0 && this.sprite.y > 20 && this.sprite.y < boundsHeight * 0.82) {
       this.fireTimerMs =
@@ -265,6 +273,12 @@ export class Enemy implements Poolable {
         break;
       }
     }
+  }
+
+  /** Applies a live challenge modifier to an enemy that is already on screen. */
+  public applyLiveModifiers(speedMult: number, fireMult: number): void {
+    this.speed *= Math.max(0.5, Math.min(2, speedMult));
+    this.fireIntervalScale *= Math.max(0.5, Math.min(2, fireMult));
   }
 
   public deactivate(): void {

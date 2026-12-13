@@ -8,7 +8,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 200,
     durationMs: 9000,
     cooldownMs: 16000,
-    keyHint: 'SPC',
+    keyHint: 'P1',
     accentColor: '#38bdf8'
   },
   {
@@ -18,7 +18,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 420,
     durationMs: 7000,
     cooldownMs: 19000,
-    keyHint: 'SHF',
+    keyHint: 'P1',
     accentColor: '#fb7185'
   },
   {
@@ -28,7 +28,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 550,
     durationMs: 5500,
     cooldownMs: 20000,
-    keyHint: 'SHF',
+    keyHint: 'P2',
     accentColor: '#f43f5e'
   },
   {
@@ -38,7 +38,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 700,
     durationMs: 3200,
     cooldownMs: 26000,
-    keyHint: 'ALT',
+    keyHint: 'P3',
     accentColor: '#22d3ee'
   },
   {
@@ -48,7 +48,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 820,
     durationMs: 600,
     cooldownMs: 28000,
-    keyHint: 'ALT',
+    keyHint: 'P4',
     accentColor: '#4ade80'
   },
   {
@@ -58,9 +58,20 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 950,
     durationMs: 450,
     cooldownMs: 22000,
-    keyHint: 'ALT',
+    keyHint: 'P3',
     accentColor: '#a855f7',
     unlockWave: 4
+  },
+  {
+    id: 'phaseDash',
+    name: 'Phase Dash',
+    description: 'Instantly shifts forward and becomes invulnerable for 1.2s.',
+    cost: 1500,
+    durationMs: 1200,
+    cooldownMs: 12000,
+    keyHint: 'P1',
+    accentColor: '#67e8f9',
+    unlockWave: 10
   },
   {
     id: 'chronoField',
@@ -69,7 +80,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 1200,
     durationMs: 5000,
     cooldownMs: 24000,
-    keyHint: 'SHF',
+    keyHint: 'P2',
     accentColor: '#60a5fa',
     unlockWave: 6
   },
@@ -80,7 +91,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 1400,
     durationMs: 6000,
     cooldownMs: 22000,
-    keyHint: 'SPC',
+    keyHint: 'P1',
     accentColor: '#f59e0b',
     unlockWave: 8
   },
@@ -91,7 +102,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 1750,
     durationMs: 500,
     cooldownMs: 22000,
-    keyHint: 'ALT',
+    keyHint: 'P3',
     accentColor: '#2dd4bf',
     unlockWave: 10
   },
@@ -102,9 +113,20 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 2100,
     durationMs: 8000,
     cooldownMs: 24000,
-    keyHint: 'SHF',
+    keyHint: 'P2',
     accentColor: '#c084fc',
     unlockWave: 14
+  },
+  {
+    id: 'gravityWell',
+    name: 'Gravity Well',
+    description: 'Creates a gravity well that pulls enemies in and damages them for 6s.',
+    cost: 2400,
+    durationMs: 6000,
+    cooldownMs: 26000,
+    keyHint: 'P2',
+    accentColor: '#818cf8',
+    unlockWave: 16
   },
   {
     id: 'missileBarrage',
@@ -113,7 +135,7 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 2600,
     durationMs: 900,
     cooldownMs: 24000,
-    keyHint: 'ALT',
+    keyHint: 'P3',
     accentColor: '#10b981',
     unlockWave: 18
   },
@@ -124,9 +146,20 @@ export const ABILITIES: AbilityConfig[] = [
     cost: 3600,
     durationMs: 1100,
     cooldownMs: 30000,
-    keyHint: 'SPC',
+    keyHint: 'P1',
     accentColor: '#facc15',
     unlockWave: 24
+  },
+  {
+    id: 'nuke',
+    name: 'NUKE',
+    description: 'Ultimate. Destroys all normal enemies, cripples bosses, and leaves 30s of radioactive fallout.',
+    cost: 5000,
+    durationMs: 2400,
+    cooldownMs: 90000,
+    keyHint: 'ULT',
+    accentColor: '#facc15',
+    unlockWave: 12
   }
 ];
 

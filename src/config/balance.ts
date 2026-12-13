@@ -41,7 +41,9 @@ export const BALANCE = {
     rapidFire: 8000,
     damageBoost: 8000,
     coinMagnet: 10000,
-    overcharge: 7000
+    overcharge: 7000,
+    timeSlow: 6000,
+    armorBoost: 9000
   } as Record<Exclude<PowerUpType, 'healthCell' | 'shieldCell'>, number>,
 
   POWERUP_CELL_RESTORE_RATIO: 0.35,
@@ -51,7 +53,9 @@ export const BALANCE = {
     { type: 'rapidFire' as PowerUpType, weight: 16 },
     { type: 'damageBoost' as PowerUpType, weight: 15 },
     { type: 'coinMagnet' as PowerUpType, weight: 15 },
-    { type: 'overcharge' as PowerUpType, weight: 10 }
+    { type: 'overcharge' as PowerUpType, weight: 10 },
+    { type: 'timeSlow' as PowerUpType, weight: 8 },
+    { type: 'armorBoost' as PowerUpType, weight: 10 }
   ],
 
   // Performance caps

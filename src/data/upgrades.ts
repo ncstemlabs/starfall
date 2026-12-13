@@ -72,6 +72,17 @@ export const UPGRADES: UpgradeConfig[] = [
     unitLabel: '+2 SHD/s'
   },
   {
+    id: 'shieldReduction',
+    name: 'Harmonic Plating',
+    description: 'Reduces damage that your shield takes from every hit.',
+    maxLevel: 5,
+    baseCost: 240,
+    costGrowth: 1.7,
+    perLevelValue: 3,
+    unitLabel: '-3% SHD DMG',
+    unlockWave: 10
+  },
+  {
     id: 'critChance',
     name: 'Critical Matrix',
     description: 'Adds a chance for shots to deal 2x critical damage.',

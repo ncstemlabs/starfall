@@ -19,6 +19,10 @@ export const UI_ICONS = {
   menuSkins: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#e879f9" d="M4 2h8v2h2v6h-2v2H8v2H5v-2H3V4h1z"/><rect x="5" y="4" width="2" height="2" fill="#38bdf8"/><rect x="9" y="4" width="2" height="2" fill="#facc15"/><rect x="5" y="8" width="2" height="2" fill="#4ade80"/></svg>`,
   menuStats: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fb923c" d="M3 2h10v5h-2v2H9v3h3v2H4v-2h3V9H5V7H3z"/><rect x="5" y="3" width="6" height="3" fill="#fef08a"/></svg>`,
   menuOptions: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#94a3b8" d="M6 1h4v2h2v2h2v6h-2v2h-2v2H6v-2H4v-2H2V5h2V3h2z"/><rect x="6" y="6" width="4" height="4" fill="#0b1224"/></svg>`,
+  attack: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M7 1h2v3h2v2h2v4h-2v2H9v2H7v-2H5v-2H3V6h2V4h2z"/><rect x="6" y="5" width="4" height="5" fill="#fef9c3"/></svg>`,
+  codex: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#38bdf8" d="M2 2h5v12H2zm7 0h5v12H9z"/><rect x="3" y="4" width="3" height="1" fill="#e0f2fe"/><rect x="3" y="7" width="3" height="1" fill="#e0f2fe"/><rect x="10" y="4" width="3" height="1" fill="#e0f2fe"/><rect x="10" y="7" width="3" height="1" fill="#e0f2fe"/><rect x="10" y="10" width="3" height="1" fill="#e0f2fe"/></svg>`,
+  daily: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" fill="#818cf8"/><rect x="2" y="3" width="12" height="3" fill="#c7d2fe"/><rect x="4" y="1" width="2" height="3" fill="#e0e7ff"/><rect x="10" y="1" width="2" height="3" fill="#e0e7ff"/><rect x="5" y="8" width="6" height="2" fill="#ffffff"/><rect x="7" y="6" width="2" height="6" fill="#ffffff"/></svg>`,
+  training: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#22d3ee" d="M2 11h2v2H2zm3-3h2v5H5zm3-3h2v8H8zm3-2h2v10h-2z"/><rect x="1" y="13" width="14" height="2" fill="#a5f3fc"/></svg>`,
   back: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 2v3h6v6H8v3L2 8z"/></svg>`
 };
 
@@ -28,7 +32,9 @@ export const POWERUP_ICONS: Record<PowerUpType, string> = {
   rapidFire: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M9 1L3 9h4l-1 6 7-8H9z"/><path fill="#fef9c3" d="M8 3L5 8h3z"/></svg>`,
   damageBoost: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#f87171" d="M7 1h2v3h2v2h4v2h-4v2H9v5H7v-5H5V8H1V6h4V4h2z"/><rect x="6" y="6" width="4" height="4" fill="#fef2f2"/></svg>`,
   coinMagnet: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#c084fc" d="M3 3h3v7h4V3h3v8h-1v2H4v-2H3z"/><rect x="3" y="2" width="3" height="2" fill="#f8fafc"/><rect x="10" y="2" width="3" height="2" fill="#f8fafc"/></svg>`,
-  overcharge: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fb923c" d="M7 1h2v2h3v3h3v2h-3v3H9v4H7v-4H4V8H1V6h3V3h3z"/><rect x="6" y="5" width="4" height="4" fill="#fef08a"/></svg>`
+  overcharge: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fb923c" d="M7 1h2v2h3v3h3v2h-3v3H9v4H7v-4H4V8H1V6h3V3h3z"/><rect x="6" y="5" width="4" height="4" fill="#fef08a"/></svg>`,
+  timeSlow: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#60a5fa" d="M5 1h6v2h2v2h2v6h-2v2h-2v2H5v-2H3v-2H1V5h2V3h2z"/><path fill="#0b1224" d="M6 4h4v2h2v4h-2v2H6v-2H4V6h2z"/><rect x="7" y="5" width="2" height="4" fill="#dbeafe"/><rect x="6" y="6" width="4" height="2" fill="#dbeafe"/></svg>`,
+  armorBoost: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#a3e635" d="M3 2h10v6h-1v3h-2v2H8v2H6v-2H4v-2H3V8z"/><path fill="#0b1224" d="M5 4h6v2h1v3h-2v2H6v-2H5V6h0z"/><rect x="6" y="5" width="4" height="3" fill="#ecfccb"/></svg>`
 };
 
 export const ABILITY_ICONS: Record<AbilityId, string> = {
@@ -43,5 +49,8 @@ export const ABILITY_ICONS: Record<AbilityId, string> = {
   bulletEater: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#2dd4bf" d="M4 2h8v2h2v8h-2v2H4v-2H2V4h2z"/><rect x="5" y="5" width="6" height="6" fill="#0b1224"/><rect x="7" y="7" width="2" height="2" fill="#ccfbf1"/></svg>`,
   plasmaOrbital: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="6" width="4" height="4" fill="#f8fafc"/><rect x="2" y="2" width="4" height="4" fill="#c084fc"/><rect x="10" y="10" width="4" height="4" fill="#c084fc"/></svg>`,
   missileBarrage: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#10b981" d="M7 1h2v3h2v6H9v2H7v-2H5V4h2z"/><rect x="7" y="12" width="2" height="3" fill="#facc15"/><rect x="7" y="3" width="2" height="4" fill="#ffffff"/></svg>`,
-  starfallRain: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M3 1h2v5H3zm4 3h2v6H7zm4-2h2v5h-2z"/><rect x="3" y="7" width="2" height="2" fill="#ffffff"/><rect x="7" y="11" width="2" height="3" fill="#ffffff"/><rect x="11" y="8" width="2" height="2" fill="#ffffff"/></svg>`
+  starfallRain: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M3 1h2v5H3zm4 3h2v6H7zm4-2h2v5h-2z"/><rect x="3" y="7" width="2" height="2" fill="#ffffff"/><rect x="7" y="11" width="2" height="3" fill="#ffffff"/><rect x="11" y="8" width="2" height="2" fill="#ffffff"/></svg>`,
+  gravityWell: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#818cf8" stroke-width="2"/><circle cx="8" cy="8" r="3" fill="#4338ca"/><path fill="#c7d2fe" d="M7 2h2v5H7zm3 7h4v2h-4zM2 10h3v2H2z"/></svg>`,
+  phaseDash: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#67e8f9" d="M2 3h4v2H4v6h2v2H2zm8 0h4v10h-4v-2h2V5h-2z"/><rect x="6" y="6" width="4" height="4" fill="#ecfeff"/><rect x="7" y="2" width="2" height="3" fill="#22d3ee"/><rect x="7" y="11" width="2" height="3" fill="#22d3ee"/></svg>`,
+  nuke: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M7 1h2v2h2v2h2v2h2v2h-2v2h-2v2H9v2H7v-2H5v-2H3v-2H1V7h2V5h2V3h2z"/><circle cx="8" cy="8" r="3" fill="#7c2d12"/><circle cx="8" cy="8" r="1" fill="#fef3c7"/></svg>`
 };

@@ -21,6 +21,10 @@ export class Projectile implements Poolable {
   public homing = false;
   public targetX: number | null = null;
   public targetY: number | null = null;
+  public explosiveRadius = 0;
+  public splashMult = 0;
+  /** Targets already damaged by this piercing/bullet instance. */
+  public readonly hitTargets = new Set<object>();
 
   private hitFlashMs = 0;
   private homingAgeMs = 0;
@@ -54,11 +58,17 @@ export class Projectile implements Poolable {
     targetX?: number,
     targetY?: number,
     bulletHp = 16,
-    piercing = false
+    piercing = false,
+    scale = 1,
+    explosiveRadius = 0,
+    splashMult = 0
   ): void {
     this.sprite.setTexture(textureKey);
     this.sprite.setPosition(x, y);
-    this.sprite.setScale(1);
+    this.sprite.setScale(scale);
+    this.explosiveRadius = explosiveRadius;
+    this.splashMult = splashMult;
+    this.hitTargets.clear();
     this.sprite.setVisible(true);
     this.sprite.setActive(true);
     if (typeof tintHex === 'number') {
@@ -194,6 +204,9 @@ export class Projectile implements Poolable {
     this.hitFlashMs = 0;
     this.homingAgeMs = 0;
     this.isMissile = false;
+    this.explosiveRadius = 0;
+    this.splashMult = 0;
+    this.hitTargets.clear();
     this.sprite.clearTint();
     this.sprite.setRotation(0);
     this.sprite.setVisible(false);

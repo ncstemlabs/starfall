@@ -17,6 +17,7 @@ export class PlayerShip {
   public baseDamage: number;
   public fireIntervalMs: number;
   public armor: number;
+  public shieldReduction: number;
 
   public invulnTimerMs = 0;
   public fireCooldownMs = 0;
@@ -39,7 +40,8 @@ export class PlayerShip {
     moveSpeed: number,
     damage: number,
     fireIntervalMs: number,
-    shieldRegenPerSec = 0
+    shieldRegenPerSec = 0,
+    shieldReduction = 0
   ) {
     this.maxHp = Math.max(1, Math.round(maxHp));
     this.hp = this.maxHp;
@@ -49,6 +51,7 @@ export class PlayerShip {
     this.baseDamage = damage;
     this.fireIntervalMs = Math.max(60, fireIntervalMs);
     this.armor = ship.armor;
+    this.shieldReduction = Math.max(0, Math.min(0.75, shieldReduction));
     this.shieldRegenPerSec = Math.max(0, shieldRegenPerSec);
 
     this.thruster = scene.add
@@ -170,8 +173,9 @@ export class PlayerShip {
 
     if (this.shield > 0) {
       absorbedByShield = true;
-      if (this.shield >= remaining) {
-        this.shield -= remaining;
+      const shieldDamage = remaining * (1 - this.shieldReduction);
+      if (this.shield >= shieldDamage) {
+        this.shield -= shieldDamage;
         remaining = 0;
       } else {
         remaining -= this.shield;

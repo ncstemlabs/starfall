@@ -17,6 +17,7 @@ export class HubScene extends Phaser.Scene {
   private ui!: HubController;
   private thrusterAnimMs = 0;
   private thrusterFrame = 0;
+  private readonly thumbCache = new Map<string, string | null>();
 
   constructor() {
     super({ key: 'HubScene' });
@@ -24,6 +25,7 @@ export class HubScene extends Phaser.Scene {
 
   public create(): void {
     const { width, height } = this.scale;
+    saveManager.ensureDailyFresh();
     const state = saveManager.getState();
     this.cameras.main.fadeIn(200, 2, 4, 14);
     soundEngine.configure(state.settings);
@@ -60,9 +62,21 @@ export class HubScene extends Phaser.Scene {
       .setScale(1.7)
       .setDepth(5);
 
-    this.ui = new HubController(() => {
-      this.scene.start('GameScene');
-    });
+    this.ui = new HubController(
+      () => {
+        this.scene.start('GameScene', { mode: 'classic' });
+      },
+      (training) => {
+        this.scene.start('GameScene', { mode: 'training', training });
+      },
+      (key) => this.textureDataUrl(key),
+      (shipId, cosmeticId) => {
+        const ship = getShipById(shipId);
+        const cosmetic = getCosmeticById(cosmeticId);
+        const key = getShipCosmeticTextureKey(this, ship, cosmetic);
+        return this.textureDataUrl(key);
+      }
+    );
     this.ui.mount();
 
     const onResize = (gameSize: Phaser.Structs.Size) => {
@@ -74,6 +88,34 @@ export class HubScene extends Phaser.Scene {
       this.scale.off('resize', onResize);
       this.ui.unmount();
     });
+  }
+
+  /** Exports a generated pixel texture as a PNG data URL for Codex/shop thumbnails. */
+  private textureDataUrl(key: string): string | null {
+    if (this.thumbCache.has(key)) return this.thumbCache.get(key) ?? null;
+    try {
+      const texture = this.textures.get(key);
+      if (!texture || texture.key === '__MISSING') return null;
+      const source = texture.getSourceImage() as CanvasImageSource & {
+        width?: number;
+        height?: number;
+      };
+      const width = source.width || 96;
+      const height = source.height || 96;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(source, 0, 0, width, height);
+      const url = canvas.toDataURL('image/png');
+      this.thumbCache.set(key, url);
+      return url;
+    } catch {
+      this.thumbCache.set(key, null);
+      return null;
+    }
   }
 
   public update(_time: number, delta: number): void {
@@ -89,7 +131,7 @@ export class HubScene extends Phaser.Scene {
 
     if (this.previewShip && this.previewShip.active) {
       const shipCfg = getShipById(state.selectedShipId);
-      const cosCfg = getCosmeticById(state.selectedCosmeticId);
+      const cosCfg = getCosmeticById(this.ui?.getPreviewCosmeticId() ?? state.selectedCosmeticId);
       const texKey = getShipCosmeticTextureKey(this, shipCfg, cosCfg);
       if (this.previewShip.texture.key !== texKey) {
         this.previewShip.setTexture(texKey);

@@ -13,7 +13,7 @@ export class AbilityController {
 
   constructor(equippedIds: AbilityId[], cooldownScale = 1) {
     this.cooldownScale = Math.max(0.45, Math.min(1, cooldownScale));
-    this.slots = equippedIds.slice(0, 3).map((id) => ({
+    this.slots = equippedIds.slice(0, 6).map((id) => ({
       id,
       activeRemainingMs: 0,
       cooldownRemainingMs: 0
@@ -38,7 +38,9 @@ export class AbilityController {
 
     const cfg = getAbilityConfig(slot.id);
     slot.activeRemainingMs = cfg.durationMs;
-    slot.cooldownRemainingMs = Math.round(cfg.cooldownMs * this.cooldownScale);
+    // The NUKE ultimate always keeps its full 90s cooldown, no matter the upgrades.
+    slot.cooldownRemainingMs =
+      slot.id === 'nuke' ? cfg.cooldownMs : Math.round(cfg.cooldownMs * this.cooldownScale);
     return slot.id;
   }
 

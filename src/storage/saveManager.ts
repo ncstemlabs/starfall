@@ -1,27 +1,22 @@
 import {
   AbilityId,
   ControlAction,
+  DailyState,
   DEFAULT_KEY_BINDINGS,
   GameSettings,
   KeyBindings,
+  MasteryState,
   PlayerStats,
+  ProjectileId,
   SaveDataV1,
   ShakeLevel,
   UpgradeId
 } from '../types/game';
-
-const CONTROL_ACTIONS: ControlAction[] = [
-  'up',
-  'down',
-  'left',
-  'right',
-  'fire',
-  'ability1',
-  'ability2',
-  'ability3'
-];
-
-const SHAKE_LEVELS: ShakeLevel[] = ['off', 'low', 'normal'];
+import { getLocalDateKey } from '../data/dailies';
+import { BOSSES } from '../data/bosses';
+import { ENEMY_LIST } from '../data/enemies';
+import { PROJECTILES } from '../data/projectiles';
+import { SHIPS } from '../data/ships';
 
 const STORAGE_KEY = 'starfall_save_v1';
 const CURRENT_VERSION = 1;
@@ -38,7 +33,8 @@ const ALL_UPGRADE_IDS: UpgradeId[] = [
   'critChance',
   'abilityCooldown',
   'bulletBuster',
-  'magnetRange'
+  'magnetRange',
+  'shieldReduction'
 ];
 
 const ALL_ABILITY_IDS: AbilityId[] = [
@@ -53,8 +49,43 @@ const ALL_ABILITY_IDS: AbilityId[] = [
   'nanoRepair',
   'bulletEater',
   'starfallRain',
-  'tripleSpread'
+  'tripleSpread',
+  'gravityWell',
+  'phaseDash',
+  'nuke'
 ];
+
+const ALL_PROJECTILE_IDS: ProjectileId[] = PROJECTILES.map((p) => p.id);
+const ENEMY_IDS = new Set(ENEMY_LIST.map((e) => e.id as string));
+const BOSS_IDS = new Set(BOSSES.map((b) => b.id as string));
+
+const CONTROL_ACTIONS: ControlAction[] = [
+  'up',
+  'down',
+  'left',
+  'right',
+  'fire',
+  'ability1',
+  'ability2',
+  'ability3',
+  'ability4',
+  'ability5',
+  'ability6'
+];
+
+const SHAKE_LEVELS: ShakeLevel[] = ['off', 'low', 'normal'];
+
+export function createFreshDaily(dateKey = getLocalDateKey()): DailyState {
+  return {
+    dateKey,
+    kills: 0,
+    bosses: 0,
+    coins: 0,
+    abilityUses: 0,
+    bestWave: 1,
+    claimed: false
+  };
+}
 
 export function createDefaultSettings(): GameSettings {
   return {
@@ -73,6 +104,9 @@ export function createDefaultSettings(): GameSettings {
 }
 
 export function createDefaultStats(): PlayerStats {
+  const abilityUsage = {} as Record<AbilityId, number>;
+  for (const id of ALL_ABILITY_IDS) abilityUsage[id] = 0;
+
   return {
     totalEnemiesDefeated: 0,
     totalBossesDefeated: 0,
@@ -80,21 +114,11 @@ export function createDefaultStats(): PlayerStats {
     totalCoinsEarned: 0,
     totalRunsPlayed: 0,
     totalPlaytimeSec: 0,
+    totalNukesUsed: 0,
+    totalChallengesCompleted: 0,
+    totalDailiesCompleted: 0,
     shipUsage: { vanguard: 1 },
-    abilityUsage: {
-      doubleShot: 0,
-      laserCannon: 0,
-      energyShield: 0,
-      empBlast: 0,
-      overdrive: 0,
-      missileBarrage: 0,
-      chronoField: 0,
-      plasmaOrbital: 0,
-      nanoRepair: 0,
-      bulletEater: 0,
-      starfallRain: 0,
-      tripleSpread: 0
-    }
+    abilityUsage
   };
 }
 
@@ -116,12 +140,21 @@ export function createDefaultSave(): SaveDataV1 {
       critChance: 0,
       abilityCooldown: 0,
       bulletBuster: 0,
-      magnetRange: 0
+      magnetRange: 0,
+      shieldReduction: 0
     },
     unlockedAbilities: ['doubleShot'],
     equippedAbilities: ['doubleShot'],
     unlockedCosmetics: ['default_cyan'],
     selectedCosmeticId: 'default_cyan',
+    unlockedProjectiles: ['standard'],
+    selectedProjectileId: 'standard',
+    discoveredEnemies: [],
+    discoveredBosses: [],
+    shipMastery: { vanguard: { xp: 0, claimed: [] } },
+    unlockedTitles: [],
+    selectedTitle: '',
+    daily: createFreshDaily(),
     stats: createDefaultStats(),
     unlockedAchievements: [],
     settings: createDefaultSettings()
@@ -143,14 +176,14 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
   if (!raw || typeof raw !== 'object') return base;
 
   const obj = raw as Record<string, unknown>;
+
   const coins = clampNonNegInt(obj.coins, base.coins);
 
   const rawUnlockedShips = Array.isArray(obj.unlockedShips) ? obj.unlockedShips : base.unlockedShips;
+  const validShipIds = new Set(SHIPS.map((s) => s.id));
   const unlockedShips = Array.from(
-    new Set(
-      ['vanguard', ...rawUnlockedShips.filter((s): s is string => typeof s === 'string')]
-    )
-  );
+    new Set(['vanguard', ...rawUnlockedShips.filter((s): s is string => typeof s === 'string')])
+  ).filter((id) => validShipIds.has(id));
 
   const selectedShipId =
     typeof obj.selectedShipId === 'string' && unlockedShips.includes(obj.selectedShipId)
@@ -180,6 +213,7 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
   const rawEquipped = Array.isArray(obj.equippedAbilities)
     ? obj.equippedAbilities
     : base.equippedAbilities;
+  const shipSlots = SHIPS.find((s) => s.id === selectedShipId)?.abilitySlots ?? 5;
   const equippedAbilities = Array.from(
     new Set(
       rawEquipped.filter(
@@ -189,20 +223,98 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
           unlockedAbilities.includes(a as AbilityId)
       )
     )
-  ).slice(0, 3);
+  ).slice(0, shipSlots);
 
   const rawCosmetics = Array.isArray(obj.unlockedCosmetics)
     ? obj.unlockedCosmetics
     : base.unlockedCosmetics;
   const unlockedCosmetics = Array.from(
-    new Set(
-      ['default_cyan', ...rawCosmetics.filter((c): c is string => typeof c === 'string')]
-    )
+    new Set(['default_cyan', ...rawCosmetics.filter((c): c is string => typeof c === 'string')])
   );
   const selectedCosmeticId =
     typeof obj.selectedCosmeticId === 'string' && unlockedCosmetics.includes(obj.selectedCosmeticId)
       ? obj.selectedCosmeticId
       : 'default_cyan';
+
+  const rawProjectiles = Array.isArray(obj.unlockedProjectiles)
+    ? obj.unlockedProjectiles
+    : base.unlockedProjectiles;
+  const unlockedProjectiles = Array.from(
+    new Set(
+      (['standard', ...rawProjectiles] as unknown[]).filter(
+        (p): p is ProjectileId =>
+          typeof p === 'string' && ALL_PROJECTILE_IDS.includes(p as ProjectileId)
+      )
+    )
+  );
+  const selectedProjectileId =
+    typeof obj.selectedProjectileId === 'string' &&
+    unlockedProjectiles.includes(obj.selectedProjectileId as ProjectileId)
+      ? (obj.selectedProjectileId as ProjectileId)
+      : 'standard';
+
+  const discoveredEnemies = Array.isArray(obj.discoveredEnemies)
+    ? Array.from(
+        new Set(obj.discoveredEnemies.filter((e): e is string => typeof e === 'string' && ENEMY_IDS.has(e)))
+      )
+    : [];
+  const discoveredBosses = Array.isArray(obj.discoveredBosses)
+    ? Array.from(
+        new Set(obj.discoveredBosses.filter((b): b is string => typeof b === 'string' && BOSS_IDS.has(b)))
+      )
+    : [];
+
+  const rawMastery = (obj.shipMastery && typeof obj.shipMastery === 'object'
+    ? obj.shipMastery
+    : {}) as Record<string, unknown>;
+  const shipMastery: Record<string, MasteryState> = {};
+  for (const shipId of unlockedShips) {
+    const entry = rawMastery[shipId];
+    const rec = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const claimed = Array.isArray(rec.claimed)
+      ? Array.from(
+          new Set(
+            rec.claimed.filter(
+              (c): c is string => typeof c === 'string' && c.length > 0 && c.length < 20
+            )
+          )
+        )
+      : [];
+    shipMastery[shipId] = { xp: clampNonNegInt(rec.xp, 0), claimed };
+  }
+  if (!shipMastery.vanguard) shipMastery.vanguard = { xp: 0, claimed: [] };
+
+  const unlockedTitles = Array.isArray(obj.unlockedTitles)
+    ? Array.from(
+        new Set(
+          obj.unlockedTitles.filter(
+            (t): t is string => typeof t === 'string' && t.length > 0 && t.length < 24
+          )
+        )
+      )
+    : [];
+  const selectedTitle =
+    typeof obj.selectedTitle === 'string' && unlockedTitles.includes(obj.selectedTitle)
+      ? obj.selectedTitle
+      : '';
+
+  const todayKey = getLocalDateKey();
+  const rawDaily = (obj.daily && typeof obj.daily === 'object' ? obj.daily : {}) as Record<
+    string,
+    unknown
+  >;
+  const daily: DailyState =
+    rawDaily.dateKey === todayKey
+      ? {
+          dateKey: todayKey,
+          kills: clampNonNegInt(rawDaily.kills, 0),
+          bosses: clampNonNegInt(rawDaily.bosses, 0),
+          coins: clampNonNegInt(rawDaily.coins, 0),
+          abilityUses: clampNonNegInt(rawDaily.abilityUses, 0),
+          bestWave: Math.max(1, clampNonNegInt(rawDaily.bestWave, 1)),
+          claimed: rawDaily.claimed === true
+        }
+      : createFreshDaily(todayKey);
 
   const rawStats = (obj.stats && typeof obj.stats === 'object'
     ? obj.stats
@@ -230,6 +342,9 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     totalCoinsEarned: clampNonNegInt(rawStats.totalCoinsEarned, 0),
     totalRunsPlayed: clampNonNegInt(rawStats.totalRunsPlayed, 0),
     totalPlaytimeSec: clampNonNegInt(rawStats.totalPlaytimeSec, 0),
+    totalNukesUsed: clampNonNegInt(rawStats.totalNukesUsed, 0),
+    totalChallengesCompleted: clampNonNegInt(rawStats.totalChallengesCompleted, 0),
+    totalDailiesCompleted: clampNonNegInt(rawStats.totalDailiesCompleted, 0),
     shipUsage,
     abilityUsage
   };
@@ -303,6 +418,14 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     equippedAbilities,
     unlockedCosmetics,
     selectedCosmeticId,
+    unlockedProjectiles,
+    selectedProjectileId,
+    discoveredEnemies,
+    discoveredBosses,
+    shipMastery,
+    unlockedTitles,
+    selectedTitle,
+    daily,
     stats,
     unlockedAchievements,
     settings
@@ -348,6 +471,15 @@ class SaveManager {
 
   public getState(): SaveDataV1 {
     return this.state;
+  }
+
+  /** Resets daily progress when the local calendar day changes. Returns true when reset. */
+  public ensureDailyFresh(): boolean {
+    const todayKey = getLocalDateKey();
+    if (this.state.daily.dateKey === todayKey) return false;
+    this.state.daily = createFreshDaily(todayKey);
+    this.persist();
+    return true;
   }
 
   public persist(nextState?: SaveDataV1): void {

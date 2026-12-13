@@ -591,6 +591,74 @@ class SoundEngine {
     osc.stop(ctx.currentTime + 0.21);
   }
 
+  /** Deep multi-layer atomic detonation for the NUKE ultimate. */
+  public playNuke(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getExplosionBuffer(ctx, true);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.exponentialRampToValueAtTime(55, now + 1.9);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(vol * 0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.1);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(120, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 1.5);
+    subGain.gain.setValueAtTime(vol * 0.4, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.7);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.8);
+
+    const blast = ctx.createOscillator();
+    const blastGain = ctx.createGain();
+    blast.type = 'sawtooth';
+    blast.frequency.setValueAtTime(700, now);
+    blast.frequency.exponentialRampToValueAtTime(60, now + 0.6);
+    blastGain.gain.setValueAtTime(vol * 0.14, now);
+    blastGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+    blast.connect(blastGain);
+    blastGain.connect(ctx.destination);
+    blast.start(now);
+    blast.stop(now + 0.75);
+  }
+
+  /** Rising alert for incoming challenge waves. */
+  public playChallengeWarning(): void {
+    const vol = this.getSfxGain();
+    if (vol <= 0.001) return;
+    const ctx = this.getRunningContext();
+    if (!ctx) return;
+    [0, 0.16, 0.32].forEach((offset, i) => {
+      const start = ctx.currentTime + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(330 + i * 110, start);
+      gain.gain.setValueAtTime(vol * 0.06, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.15);
+    });
+  }
+
   public playClick(): void {
     const vol = this.getSfxGain();
     if (vol <= 0.001) return;

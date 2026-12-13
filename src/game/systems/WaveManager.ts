@@ -133,6 +133,11 @@ export class WaveManager {
     onSpawn(configs, formation);
   }
 
+  /** Adds extra spawns to the current wave (used by challenge events). */
+  public addExtraSpawns(count: number): void {
+    this.totalEnemiesToSpawn += Math.max(0, Math.round(count));
+  }
+
   public getRemainingCount(activeEnemyCount: number, bossAlive: boolean): number {
     const unspawned = Math.max(0, this.totalEnemiesToSpawn - this.spawnedCount);
     return unspawned + activeEnemyCount + (bossAlive ? 1 : 0);

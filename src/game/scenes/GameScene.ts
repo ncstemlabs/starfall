@@ -5,15 +5,20 @@ import { evaluateAchievements } from '../../data/achievements';
 import { getAbilityConfig } from '../../data/abilities';
 import { getBossForWave } from '../../data/bosses';
 import { getCosmeticById } from '../../data/cosmetics';
+import { getDailyForDate, type DailyModifier } from '../../data/dailies';
+import { getProjectileById } from '../../data/projectiles';
 import { getShipById } from '../../data/ships';
 import { getUpgradeConfig } from '../../data/upgrades';
 import { saveManager } from '../../storage/saveManager';
 import {
   ActivePowerUpState,
+  ChallengeKind,
   ControlAction,
   EnemyConfig,
+  EnemyTypeId,
   PowerUpType,
   RunSummary,
+  TrainingConfig,
   TurretTypeId
 } from '../../types/game';
 import { ENEMIES } from '../../data/enemies';
@@ -76,11 +81,79 @@ const POWERUP_META: Record<PowerUpType, { label: string; cls: string }> = {
   rapidFire: { label: 'RAPID', cls: 'chip-gold' },
   damageBoost: { label: 'DMG+', cls: 'chip-red' },
   coinMagnet: { label: 'MAGNET', cls: 'chip-purple' },
-  overcharge: { label: 'OVER', cls: 'chip-orange' }
+  overcharge: { label: 'OVER', cls: 'chip-orange' },
+  timeSlow: { label: 'SLOW', cls: 'chip-cyan' },
+  armorBoost: { label: 'ARMOR', cls: 'chip-green' }
 };
 
-const SLOT_KEYS = ['SPC', 'SHF', 'ALT'] as const;
-const SLOT_ACTIONS = ['ability1', 'ability2', 'ability3'] as const;
+const SLOT_KEYS = ['SPC', 'SHF', 'ALT', '4', '5', '6'] as const;
+const SLOT_ACTIONS = ['ability1', 'ability2', 'ability3', 'ability4', 'ability5', 'ability6'] as const;
+
+const CHALLENGE_KINDS: ChallengeKind[] = [
+  'swarm',
+  'ironclad',
+  'velocity',
+  'blackout',
+  'overdrive',
+  'ambush',
+  'eliteSquad'
+];
+
+const CHALLENGE_INFO: Record<ChallengeKind, { title: string; subtitle: string; color: string }> = {
+  swarm: {
+    title: 'SWARM INCOMING',
+    subtitle: 'Hostile count doubling. Hold the line.',
+    color: '#f97316'
+  },
+  ironclad: {
+    title: 'IRONCLAD INCOMING',
+    subtitle: 'Enemy hulls are reinforced with heavy armor.',
+    color: '#94a3b8'
+  },
+  velocity: {
+    title: 'VELOCITY INCOMING',
+    subtitle: 'Hostiles are moving at attack speed.',
+    color: '#22d3ee'
+  },
+  blackout: {
+    title: 'BLACKOUT',
+    subtitle: 'Sensor visibility reduced. Threat markers active.',
+    color: '#a855f7'
+  },
+  overdrive: {
+    title: 'OVERDRIVE INCOMING',
+    subtitle: 'Hostile weapons are firing at maximum rate.',
+    color: '#ef4444'
+  },
+  ambush: {
+    title: 'AMBUSH INCOMING',
+    subtitle: 'Coordinated formations detected on all vectors.',
+    color: '#facc15'
+  },
+  eliteSquad: {
+    title: 'ELITE SQUAD INCOMING',
+    subtitle: 'Praetor-class hunters deployed. High-value targets.',
+    color: '#2dd4bf'
+  }
+};
+
+interface RadiationZone {
+  x: number;
+  y: number;
+  radius: number;
+  remainingMs: number;
+  tickMs: number;
+  circle: Phaser.GameObjects.Arc;
+}
+
+interface GravityWell {
+  x: number;
+  y: number;
+  radius: number;
+  remainingMs: number;
+  tickMs: number;
+  circle: Phaser.GameObjects.Arc;
+}
 
 function pointToSegmentDist(
   px: number,
@@ -139,6 +212,35 @@ export class GameScene extends Phaser.Scene {
   private playerLaserGfx: Phaser.GameObjects.Graphics | null = null;
   private playerLaserTickMs = 0;
 
+  // Run mode & training
+  private mode: 'classic' | 'training' = 'classic';
+  private incomingTraining: TrainingConfig | null = null;
+  private get trainingConfig(): TrainingConfig | null {
+    return this.incomingTraining;
+  }
+  private trainingSpawnTimerMs = 0;
+  private trainingBossSpawned = false;
+
+  // Challenge waves
+  private challengeOffer: ChallengeKind | null = null;
+  private challengeWarningMs = 0;
+  private activeChallenge: ChallengeKind | null = null;
+  private challengeBannerMs = 0;
+  private challengeOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private challengeMarkers: Phaser.GameObjects.Graphics | null = null;
+  private challengeRewardMult = 1;
+  private enemyArmorMult = 1;
+
+  // Daily modifier snapshot for this run
+  private dailyActive = false;
+  private dailyModifier: DailyModifier = 'none';
+
+  // NUKE fallout & gravity well
+  private falloutZones: RadiationZone[] = [];
+  private falloutTimeMs = 0;
+  private gravityWells: GravityWell[] = [];
+  private nukeFlashEl: HTMLElement | null = null;
+
   // Turret spawn cadence
   private turretSpawnTimerMs = 4800;
 
@@ -173,6 +275,9 @@ export class GameScene extends Phaser.Scene {
     ONE: Phaser.Input.Keyboard.Key;
     TWO: Phaser.Input.Keyboard.Key;
     THREE: Phaser.Input.Keyboard.Key;
+    FOUR: Phaser.Input.Keyboard.Key;
+    FIVE: Phaser.Input.Keyboard.Key;
+    SIX: Phaser.Input.Keyboard.Key;
   };
   private keydownGuard: ((e: KeyboardEvent) => void) | null = null;
 
@@ -200,8 +305,14 @@ export class GameScene extends Phaser.Scene {
     super({ key: 'GameScene' });
   }
 
+  public init(data?: { mode?: 'classic' | 'training'; training?: TrainingConfig }): void {
+    this.mode = data?.mode === 'training' ? 'training' : 'classic';
+    this.incomingTraining = data?.training ?? null;
+  }
+
   public create(): void {
     const { width, height } = this.scale;
+    if (this.mode === 'classic') saveManager.ensureDailyFresh();
     const state = saveManager.getState();
     this.cameras.main.fadeIn(180, 2, 4, 14);
 
@@ -240,19 +351,49 @@ export class GameScene extends Phaser.Scene {
     this.lastHudBossKey = '';
     this.lastHudBossPct = -1;
     this.lastHudPowerUpSig = '';
-    this.lastChronoOn = false;
+        this.lastChronoOn = false;
+    this.challengeOffer = null;
+    this.challengeWarningMs = 0;
+    this.activeChallenge = null;
+    this.challengeBannerMs = 0;
+    this.challengeOverlay = null;
+    this.challengeMarkers = null;
+    this.challengeRewardMult = 1;
+    this.enemyArmorMult = 1;
+    this.falloutZones.forEach((z) => z.circle.destroy());
+    this.falloutZones = [];
+    this.falloutTimeMs = 0;
+    this.gravityWells.forEach((w) => w.circle.destroy());
+    this.gravityWells = [];
+    this.nukeFlashEl = null;
+    this.trainingSpawnTimerMs = 0;
+    this.trainingBossSpawned = false;
 
-    state.stats.totalRunsPlayed += 1;
-    state.stats.shipUsage[state.selectedShipId] =
-      (state.stats.shipUsage[state.selectedShipId] ?? 0) + 1;
-    saveManager.persist(state);
+    const isTraining = this.mode === 'training';
+    if (!isTraining) {
+      state.stats.totalRunsPlayed += 1;
+      state.stats.shipUsage[state.selectedShipId] =
+        (state.stats.shipUsage[state.selectedShipId] ?? 0) + 1;
+      saveManager.persist(state);
+    }
+
+    this.dailyActive = false;
+    this.dailyModifier = 'none';
+    if (!isTraining && !state.daily.claimed) {
+      const dailyDef = getDailyForDate(state.daily.dateKey);
+      if (this.getDailyProgressValue(dailyDef.goal) < dailyDef.target) {
+        this.dailyActive = true;
+        this.dailyModifier = dailyDef.modifier;
+      }
+    }
 
     soundEngine.configure(state.settings);
     soundEngine.setMusicMode('combat');
 
     this.bg = new BackgroundRenderer(this, width, height);
 
-    const shipCfg = getShipById(state.selectedShipId);
+    const activeShipId = isTraining && this.incomingTraining ? this.incomingTraining.shipId : state.selectedShipId;
+    const shipCfg = getShipById(activeShipId);
     const cosCfg = getCosmeticById(state.selectedCosmeticId);
 
     const hpUp = getUpgradeConfig('maxHealth');
@@ -266,8 +407,14 @@ export class GameScene extends Phaser.Scene {
     const flakUp = getUpgradeConfig('bulletBuster');
     const magUp = getUpgradeConfig('magnetRange');
 
-    const maxHp = shipCfg.baseHp + state.upgrades.maxHealth * hpUp.perLevelValue;
+    let maxHp = shipCfg.baseHp + state.upgrades.maxHealth * hpUp.perLevelValue;
+    if (this.dailyModifier === 'fragileHull') maxHp = Math.round(maxHp * 0.85);
     const maxShield = shipCfg.baseShield + state.upgrades.maxShield * shUp.perLevelValue;
+    const shieldRedUp = getUpgradeConfig('shieldReduction');
+    const totalShieldReduction = Math.min(
+      0.7,
+      shipCfg.shieldReduction + (state.upgrades.shieldReduction ?? 0) * (shieldRedUp.perLevelValue / 100)
+    );
     const damage = shipCfg.damage + state.upgrades.weaponDamage * dmgUp.perLevelValue;
     const fireRateMult = 1 + state.upgrades.firingSpeed * (spdUp.perLevelValue / 100);
     const fireIntervalMs = shipCfg.fireIntervalMs / fireRateMult;
@@ -292,7 +439,8 @@ export class GameScene extends Phaser.Scene {
       moveSpeed,
       damage,
       fireIntervalMs,
-      shieldRegenPerSec
+      shieldRegenPerSec,
+      totalShieldReduction
     );
     const shipTexKey = getShipCosmeticTextureKey(this, shipCfg, cosCfg);
     this.player.sprite.setTexture(shipTexKey);
@@ -336,9 +484,19 @@ export class GameScene extends Phaser.Scene {
 
     this.initCoinsAndParticles();
 
-    this.abilities = new AbilityController(state.equippedAbilities, cooldownScale);
+    const runEquipped = isTraining && this.incomingTraining
+      ? this.incomingTraining.abilities
+      : state.equippedAbilities;
+    this.abilities = new AbilityController(
+      runEquipped.slice(0, Math.max(1, shipCfg.abilitySlots)),
+      cooldownScale
+    );
     this.waveMgr = new WaveManager();
-    this.beginWave(1);
+    if (isTraining) {
+      this.startTrainingArena();
+    } else {
+      this.beginWave(1);
+    }
 
     this.setupInputs();
     this.createHudOverlay();
@@ -392,7 +550,10 @@ export class GameScene extends Phaser.Scene {
         ALT: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ALT),
         ONE: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ONE),
         TWO: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TWO),
-        THREE: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.THREE)
+        THREE: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.THREE),
+        FOUR: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.FOUR),
+        FIVE: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.FIVE),
+        SIX: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SIX)
       };
     }
 
@@ -505,14 +666,29 @@ export class GameScene extends Phaser.Scene {
         -28 + slot.dy,
         cfg,
         this.waveMgr.getHpScale(),
-        this.waveMgr.getSpeedScale(),
-        this.waveMgr.getFireIntervalScale(),
-        this.waveMgr.getProjectileSpeedScale()
+        this.waveMgr.getSpeedScale() * this.getChallengeSpeedMult(),
+        this.waveMgr.getFireIntervalScale() * this.getChallengeFireMult(),
+        this.waveMgr.getProjectileSpeedScale(),
+        true,
+        true
       );
       if (enemy) {
         enemy.reducedFlashing = state.settings.reducedFlashing;
+        this.discoverEnemy(cfg.id);
       }
     });
+  }
+
+  private getChallengeSpeedMult(): number {
+    let mult = this.activeChallenge === 'velocity' ? 1.45 : 1;
+    if (this.dailyModifier === 'fastEnemies') mult *= 1.12;
+    return mult;
+  }
+
+  private getChallengeFireMult(): number {
+    let mult = this.activeChallenge === 'overdrive' ? 0.62 : 1;
+    if (this.dailyModifier === 'heavyFire') mult *= 0.87;
+    return mult;
   }
 
   private spawnBossEscort(x: number, y: number): void {
@@ -526,12 +702,15 @@ export class GameScene extends Phaser.Scene {
       clampedY,
       cfg,
       this.waveMgr.getHpScale(),
-      this.waveMgr.getSpeedScale(),
-      this.waveMgr.getFireIntervalScale(),
-      this.waveMgr.getProjectileSpeedScale()
+      this.waveMgr.getSpeedScale() * this.getChallengeSpeedMult(),
+      this.waveMgr.getFireIntervalScale() * this.getChallengeFireMult(),
+      this.waveMgr.getProjectileSpeedScale(),
+      true,
+      true
     );
     if (enemy) {
       enemy.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+      this.discoverEnemy(cfg.id);
     }
   }
 
@@ -582,9 +761,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private beginWave(waveNumber: number): void {
+    this.endChallenge(false);
     this.waveMgr.startWave(waveNumber);
     this.bg.setTheme(this.waveMgr.getSectorTheme());
     this.wavePulseTimerMs = 1400;
+    this.trackDailyWave(waveNumber);
 
     const state = saveManager.getState();
     if (waveNumber > state.stats.highestWave) {
@@ -593,9 +774,22 @@ export class GameScene extends Phaser.Scene {
       saveManager.persist(state);
     }
 
+    // Challenge events unlock after wave 10 with a 5% roll and 10s warning.
+    if (waveNumber > 10 && Math.random() < 0.05) {
+      this.challengeOffer = Phaser.Utils.Array.GetRandom(CHALLENGE_KINDS) as ChallengeKind;
+      this.challengeWarningMs = 10000;
+      const info = CHALLENGE_INFO[this.challengeOffer];
+      this.showChallengeBanner(info.title, `${info.subtitle} • T-10s`, 10000, info.color);
+      soundEngine.playChallengeWarning();
+    } else {
+      this.challengeOffer = null;
+      this.challengeWarningMs = 0;
+    }
+
     if (this.waveMgr.isBossWave(waveNumber)) {
       const bossCfg = getBossForWave(waveNumber);
       this.boss = new Boss(this, this.scale.width * 0.5, bossCfg, state.settings.reducedFlashing);
+      this.discoverBoss(bossCfg.id);
       soundEngine.setMusicMode('boss');
       soundEngine.playBossWarning();
       if (state.settings.shakeLevel !== 'off') {
@@ -688,7 +882,8 @@ export class GameScene extends Phaser.Scene {
     this.lastPlayerX = this.player.sprite.x;
     this.lastPlayerY = this.player.sprite.y;
     const chronoActive = this.abilities.isActive('chronoField');
-    const enemyTimeScale = chronoActive ? 0.4 : 1.0;
+    const timeSlowActive = this.hasActivePowerUp('timeSlow');
+    const enemyTimeScale = chronoActive ? 0.4 : timeSlowActive ? 0.55 : 1.0;
 
     this.bg.update(
       dtSec,
@@ -717,14 +912,32 @@ export class GameScene extends Phaser.Scene {
           (Phaser.Input.Keyboard.JustDown(this.keys.ALT) ||
             Phaser.Input.Keyboard.JustDown(this.keys.THREE))
       );
+    const slot3 =
+      this.isActionJustPressed('ability4') ||
+      Boolean(this.keys && Phaser.Input.Keyboard.JustDown(this.keys.FOUR));
+    const slot4 =
+      this.isActionJustPressed('ability5') ||
+      Boolean(this.keys && Phaser.Input.Keyboard.JustDown(this.keys.FIVE));
+    const slot5 =
+      this.isActionJustPressed('ability6') ||
+      Boolean(this.keys && Phaser.Input.Keyboard.JustDown(this.keys.SIX));
     if (slot0) this.triggerAbilitySlot(0);
     if (slot1) this.triggerAbilitySlot(1);
     if (slot2) this.triggerAbilitySlot(2);
+    if (slot3) this.triggerAbilitySlot(3);
+    if (slot4) this.triggerAbilitySlot(4);
+    if (slot5) this.triggerAbilitySlot(5);
 
     this.abilities.update(dtMs);
     const overdriveActive = this.abilities.isActive('overdrive');
-    this.player.setBarrierActive(this.abilities.isActive('energyShield'));
+    this.player.setBarrierActive(
+      this.abilities.isActive('energyShield') || this.abilities.isActive('phaseDash')
+    );
     this.player.updateTimersAndRegen(dtMs, overdriveActive);
+
+    if (this.mode === 'classic') this.updateChallengeState(dtMs);
+    this.updateFallout(dtMs);
+    this.updateGravityWells(dtMs);
 
     if (this.shockwaveTimerMs > 0 && this.shockwaveRing) {
       this.shockwaveTimerMs = Math.max(0, this.shockwaveTimerMs - dtMs);
@@ -746,8 +959,10 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayerLaserBeam(dtMs);
     this.updateOrbitalDrones(dtMs);
 
-    // Wave spawning & transition
-    if (this.waveTransitionTimerMs > 0) {
+    // Wave spawning & transition (classic), or free-play spawning in training.
+    if (this.mode === 'training') {
+      this.updateTraining(dtMs);
+    } else if (this.waveTransitionTimerMs > 0) {
       this.waveTransitionTimerMs -= dtMs;
       if (this.waveTransitionTimerMs <= 0) {
         this.beginWave(this.waveMgr.currentWave + 1);
@@ -882,6 +1097,7 @@ export class GameScene extends Phaser.Scene {
     const activeEnemyCount = this.enemies.getActiveItems().length;
     const bossAlive = Boolean(this.boss && this.boss.active);
     if (
+      this.mode === 'classic' &&
       this.waveTransitionTimerMs <= 0 &&
       !this.waveMgr.waveClearTriggered &&
       this.waveMgr.spawnedCount >= this.waveMgr.totalEnemiesToSpawn &&
@@ -892,6 +1108,20 @@ export class GameScene extends Phaser.Scene {
       this.waveTransitionTimerMs = BALANCE.WAVE_TRANSITION_MS;
       const bonusCoins = 20 + this.waveMgr.currentWave * 6;
       this.grantCoins(bonusCoins);
+      if (this.activeChallenge) {
+        const info = CHALLENGE_INFO[this.activeChallenge];
+        this.grantCoins(80 + this.waveMgr.currentWave * 4);
+        this.showChallengeBanner(
+          `CHALLENGE CLEARED: ${info.title}`,
+          `Bonus coins awarded. Wave ${this.waveMgr.currentWave} secured.`,
+          3400,
+          info.color
+        );
+        state.stats.totalChallengesCompleted += 1;
+        evaluateAchievements(state);
+        this.endChallenge(true);
+      }
+      this.addShipMasteryXp(30);
       this.saveProgressNow();
       soundEngine.playWaveClear();
     }
@@ -1069,8 +1299,13 @@ export class GameScene extends Phaser.Scene {
     const state = saveManager.getState();
     const cosCfg = getCosmeticById(state.selectedCosmeticId);
     const projTint = parseInt(cosCfg.projectileColor.replace('#', ''), 16);
+    const projId =
+      this.mode === 'training' && this.incomingTraining
+        ? this.incomingTraining.projectileId
+        : state.selectedProjectileId;
+    const projCfg = getProjectileById(projId);
 
-          const rapidMult =
+    const rapidMult =
       (this.hasActivePowerUp('rapidFire') ? 1.65 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.4 : 1) *
       (this.abilities.isActive('overdrive') ? 1.35 : 1);
@@ -1081,30 +1316,54 @@ export class GameScene extends Phaser.Scene {
       (this.abilities.isActive('laserCannon') ? 1.55 : 1);
 
     const isCrit = this.critChance > 0 && Math.random() < this.critChance;
-    const dmg = Math.round(this.player.baseDamage * dmgMult * (isCrit ? 2 : 1));
-    this.player.fireCooldownMs = Math.max(55, this.player.fireIntervalMs / rapidMult);
+    const baseDmg = Math.round(
+      this.player.baseDamage * projCfg.damageMult * dmgMult * (isCrit ? 2 : 1)
+    );
+    const interval = Math.max(
+      55,
+      (this.player.fireIntervalMs * projCfg.fireRateMult) / rapidMult
+    );
+    this.player.fireCooldownMs = interval;
 
     const px = this.player.sprite.x;
     const py = this.player.sprite.y - 20;
     const laserActive = this.abilities.isActive('laserCannon');
     const spreadActive = this.abilities.isActive('tripleSpread');
-    const projTex = laserActive ? 'proj_laser' : 'proj_player';
-    const finalTint = laserActive ? undefined : isCrit ? 0xfef08a : projTint;
-    const piercing = laserActive;
+    const projTex = laserActive ? 'proj_laser' : projCfg.textureKey;
+    const finalTint = laserActive
+      ? undefined
+      : isCrit
+      ? 0xfef08a
+      : projCfg.tint
+      ? parseInt(projCfg.tint.replace('#', ''), 16)
+      : projTint;
+    const piercing = laserActive || projCfg.pierce;
+    const speed = 560 * projCfg.speedMult;
+    const scale = laserActive ? 1 : projCfg.scale;
+    const explosiveRadius = laserActive ? 0 : projCfg.explosiveRadius;
+    const splashMult = laserActive ? 0 : projCfg.splashMult;
 
     if (spreadActive) {
       const angles = [-0.34, -0.17, 0, 0.17, 0.34];
-      const spreadDmg = Math.max(1, Math.round(dmg * 0.7));
+      const spreadDmg = Math.max(1, Math.round(baseDmg * 0.7));
       for (const a of angles) {
-        const vx = Math.sin(a) * 560;
-        const vy = -Math.cos(a) * 560;
-        this.playerBullets.acquire(px, py, vx, vy, spreadDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
+        const vx = Math.sin(a) * speed;
+        const vy = -Math.cos(a) * speed;
+        this.playerBullets.acquire(px, py, vx, vy, spreadDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      }
+    } else if (projCfg.pattern === 'scatter') {
+      const angles = [-0.18, 0, 0.18];
+      const scatterDmg = Math.max(1, Math.round(baseDmg));
+      for (const a of angles) {
+        const vx = Math.sin(a) * speed;
+        const vy = -Math.cos(a) * speed;
+        this.playerBullets.acquire(px, py, vx, vy, scatterDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
       }
     } else if (this.abilities.isActive('doubleShot') || this.hasActivePowerUp('overcharge')) {
-      this.playerBullets.acquire(px - 11, py, 0, -560, dmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
-      this.playerBullets.acquire(px + 11, py, 0, -560, dmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
+      this.playerBullets.acquire(px - 11, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      this.playerBullets.acquire(px + 11, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
     } else {
-      this.playerBullets.acquire(px, py, 0, -560, dmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing);
+      this.playerBullets.acquire(px, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
     }
 
     this.player.triggerMuzzleFlash();
@@ -1117,8 +1376,11 @@ export class GameScene extends Phaser.Scene {
     if (!activated) return;
 
     const state = saveManager.getState();
-    state.stats.abilityUsage[activated] = (state.stats.abilityUsage[activated] ?? 0) + 1;
-    saveManager.persistDeferred(state);
+    if (this.mode === 'classic') {
+      state.stats.abilityUsage[activated] = (state.stats.abilityUsage[activated] ?? 0) + 1;
+      this.trackDailyAbility();
+      saveManager.persistDeferred(state);
+    }
     soundEngine.playAbility();
 
     const px = this.player.sprite.x;
@@ -1219,7 +1481,555 @@ export class GameScene extends Phaser.Scene {
         );
       }
       soundEngine.playMissile();
+    } else if (activated === 'phaseDash') {
+      const targetY = Math.max(70, this.player.sprite.y - 160);
+      for (let i = 0; i < 4; i++) {
+        this.spawnBurst(
+          px,
+          py + i * 18,
+          0x67e8f9,
+          6
+        );
+      }
+      this.player.sprite.y = targetY;
+      this.player.invulnTimerMs = Math.max(this.player.invulnTimerMs, 200);
+      this.triggerShockwave(px, py, 0x22d3ee);
+      soundEngine.playLaser();
+    } else if (activated === 'gravityWell') {
+      const gx = Phaser.Math.Clamp(px, 110, this.scale.width - 110);
+      const gy = Phaser.Math.Clamp(py - 140, 120, this.scale.height * 0.55);
+      const circle = this.add
+        .circle(gx, gy, 170, 0x6366f1, 0.1)
+        .setStrokeStyle(3, 0x818cf8, 0.8)
+        .setDepth(6);
+      this.gravityWells.push({
+        x: gx,
+        y: gy,
+        radius: 170,
+        remainingMs: 6000,
+        tickMs: 0,
+        circle
+      });
+      this.triggerShockwave(gx, gy, 0x818cf8);
+      soundEngine.playBossWarning();
+    } else if (activated === 'nuke') {
+      this.performNuke();
     }
+  }
+
+  private getDailyProgressValue(goal: 'kills' | 'bosses' | 'coins' | 'abilities' | 'wave'): number {
+    const d = saveManager.getState().daily;
+    switch (goal) {
+      case 'kills':
+        return d.kills;
+      case 'bosses':
+        return d.bosses;
+      case 'coins':
+        return d.coins;
+      case 'abilities':
+        return d.abilityUses;
+      default:
+        return d.bestWave;
+    }
+  }
+
+  private trackDailyKill(): void {
+    if (!this.dailyActive) return;
+    const state = saveManager.getState();
+    state.daily.kills += 1;
+    saveManager.persistDeferred(state);
+  }
+
+  private trackDailyBoss(): void {
+    if (!this.dailyActive) return;
+    const state = saveManager.getState();
+    state.daily.bosses += 1;
+    saveManager.persistDeferred(state);
+  }
+
+  private trackDailyCoins(amount: number): void {
+    if (!this.dailyActive) return;
+    const state = saveManager.getState();
+    state.daily.coins += amount;
+    saveManager.persistDeferred(state);
+  }
+
+  private trackDailyAbility(): void {
+    if (!this.dailyActive) return;
+    const state = saveManager.getState();
+    state.daily.abilityUses += 1;
+    saveManager.persistDeferred(state);
+  }
+
+  private trackDailyWave(wave: number): void {
+    if (!this.dailyActive) return;
+    const state = saveManager.getState();
+    if (wave > state.daily.bestWave) {
+      state.daily.bestWave = wave;
+      saveManager.persistDeferred(state);
+    }
+  }
+
+  private discoverEnemy(id: EnemyTypeId): void {
+    if (this.mode !== 'classic') return;
+    const state = saveManager.getState();
+    if (!state.discoveredEnemies.includes(id)) {
+      state.discoveredEnemies.push(id);
+      saveManager.persistDeferred(state);
+    }
+  }
+
+  private discoverBoss(id: string): void {
+    const state = saveManager.getState();
+    if (!state.discoveredBosses.includes(id)) {
+      state.discoveredBosses.push(id);
+      saveManager.persistDeferred(state);
+    }
+  }
+
+  private addShipMasteryXp(amount: number): void {
+    if (this.mode !== 'classic' || amount <= 0) return;
+    const state = saveManager.getState();
+    const shipId = state.selectedShipId;
+    if (!state.shipMastery[shipId]) state.shipMastery[shipId] = { xp: 0, claimed: [] };
+    state.shipMastery[shipId].xp += amount;
+    saveManager.persistDeferred(state);
+  }
+
+  private explodePlayerBullet(bullet: Projectile, x: number, y: number): void {
+    const radius = bullet.explosiveRadius;
+    if (radius <= 0) return;
+    const splashDmg = Math.max(1, Math.round(bullet.damage * bullet.splashMult));
+    this.enemies.forEachActive((enemy) => {
+      if (!enemy.active || bullet.hitTargets.has(enemy)) return;
+      if (Math.hypot(enemy.sprite.x - x, enemy.sprite.y - y) <= radius + enemy.radius) {
+        this.damageEnemy(enemy, splashDmg);
+      }
+    });
+    this.turrets.forEachActive((turret) => {
+      if (!turret.active) return;
+      if (Math.hypot(turret.sprite.x - x, turret.sprite.y - y) <= radius + turret.radius) {
+        this.damageTurret(turret, Math.round(splashDmg * this.bulletBusterMult));
+      }
+    });
+    if (
+      this.boss &&
+      this.boss.active &&
+      Math.hypot(this.boss.sprite.x - x, this.boss.sprite.y - y) <= radius + this.boss.radius
+    ) {
+      this.damageBoss(Math.round(splashDmg * 0.8));
+    }
+
+    const ring = this.add
+      .circle(x, y, 10, 0xfacc15, 0.22)
+      .setStrokeStyle(2, 0xfef08a, 0.8)
+      .setDepth(12)
+      .setScale(0.4);
+    this.tweens.add({
+      targets: ring,
+      scale: radius / 10,
+      alpha: 0,
+      duration: 240,
+      onComplete: () => ring.destroy()
+    });
+    this.spawnBurst(x, y, 0xfacc15, 8);
+  }
+
+  private performNuke(): void {
+    const state = saveManager.getState();
+    if (this.mode === 'classic') {
+      state.stats.totalNukesUsed += 1;
+      evaluateAchievements(state);
+      saveManager.persist(state);
+    }
+
+    soundEngine.playNuke();
+    const shakeLevel = state.settings.shakeLevel;
+    if (shakeLevel !== 'off') {
+      this.cameras.main.shake(900, shakeLevel === 'low' ? 0.01 : 0.022);
+    }
+
+    const reducedFlash = state.settings.reducedFlashing;
+    if (this.hudRoot) {
+      if (this.nukeFlashEl) this.nukeFlashEl.remove();
+      const flash = document.createElement('div');
+      flash.className = 'nuke-flash' + (reducedFlash ? ' is-reduced' : '');
+      this.hudRoot.appendChild(flash);
+      this.nukeFlashEl = flash;
+      window.setTimeout(() => {
+        flash.remove();
+        if (this.nukeFlashEl === flash) this.nukeFlashEl = null;
+      }, reducedFlash ? 1100 : 2000);
+    }
+
+    const centerX = this.scale.width * 0.5;
+    const centerY = this.scale.height * 0.42;
+    const blast = this.add
+      .circle(centerX, centerY, 40, 0xfef9c3, 0.6)
+      .setStrokeStyle(6, 0xffffff, 1)
+      .setDepth(14);
+    this.tweens.add({
+      targets: blast,
+      scale: 14,
+      alpha: 0,
+      duration: 900,
+      ease: 'Cubic.easeOut',
+      onComplete: () => blast.destroy()
+    });
+    this.triggerShockwave(centerX, centerY, 0xfacc15);
+    this.spawnBurst(centerX, centerY, 0xfef08a, 60);
+    this.spawnBurst(centerX, centerY, 0xf97316, 40);
+
+    // Every hostile on screen is deleted. Bosses survive at 1 HP minimum.
+    this.enemies.getActiveItems().forEach((enemy) => this.damageEnemy(enemy, enemy.hp + 100000));
+    this.turrets.getActiveItems().forEach((turret) => this.damageTurret(turret, turret.hp + 100000));
+    this.enemyBullets.forEachActive((b) => b.deactivate());
+    if (this.boss && this.boss.active) {
+      const nukeDamage = Math.min(
+        Math.max(1, this.boss.hp - 1),
+        Math.round(this.boss.maxHp * 0.42)
+      );
+      this.boss.hp = Math.max(1, this.boss.hp - nukeDamage);
+      this.boss.flashHit();
+      this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xfef08a, 30);
+    }
+
+    // 30 seconds of radioactive fallout. It never damages the player.
+    const zonePoints = [
+      { x: this.scale.width * 0.25, y: this.scale.height * 0.32 },
+      { x: this.scale.width * 0.5, y: this.scale.height * 0.42 },
+      { x: this.scale.width * 0.75, y: this.scale.height * 0.32 },
+      { x: this.scale.width * 0.5, y: this.scale.height * 0.62 }
+    ];
+    for (const pt of zonePoints) {
+      const circle = this.add
+        .circle(pt.x, pt.y, 132, 0xa3e635, 0.14)
+        .setStrokeStyle(3, 0x84cc16, 0.7)
+        .setDepth(5);
+      this.falloutZones.push({
+        x: pt.x,
+        y: pt.y,
+        radius: 132,
+        remainingMs: 30000,
+        tickMs: 700,
+        circle
+      });
+    }
+    this.falloutTimeMs = 30000;
+    this.showChallengeBanner(
+      'NUKE DEPLOYED',
+      'All hostiles purged. Radioactive fallout active for 30s.',
+      3800,
+      '#facc15'
+    );
+  }
+
+  private updateFallout(dtMs: number): void {
+    this.falloutTimeMs = Math.max(0, this.falloutTimeMs - dtMs);
+    for (let i = this.falloutZones.length - 1; i >= 0; i--) {
+      const zone = this.falloutZones[i];
+      zone.remainingMs -= dtMs;
+      zone.tickMs -= dtMs;
+      zone.circle.setAlpha(0.07 + Math.sin(this.time.now / 260 + i) * 0.025);
+      if (zone.remainingMs <= 0) {
+        zone.circle.destroy();
+        this.falloutZones.splice(i, 1);
+        continue;
+      }
+      if (zone.tickMs > 0) continue;
+      zone.tickMs = 700;
+
+      this.enemies.forEachActive((enemy) => {
+        if (Math.hypot(enemy.sprite.x - zone.x, enemy.sprite.y - zone.y) <= zone.radius) {
+          this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.035) + 8);
+        }
+      });
+      this.turrets.forEachActive((turret) => {
+        if (Math.hypot(turret.sprite.x - zone.x, turret.sprite.y - zone.y) <= zone.radius) {
+          this.damageTurret(turret, Math.round(turret.maxHp * 0.03) + 6);
+        }
+      });
+      if (
+        this.boss &&
+        this.boss.active &&
+        Math.hypot(this.boss.sprite.x - zone.x, this.boss.sprite.y - zone.y) <= zone.radius + 30
+      ) {
+        const radDmg = Math.round(this.boss.maxHp * 0.004) + 18;
+        this.boss.hp = Math.max(1, this.boss.hp - radDmg);
+        this.boss.flashHit();
+        this.spawnBurst(this.boss.sprite.x, this.boss.sprite.y, 0xa3e635, 2);
+      }
+    }
+  }
+
+  private updateGravityWells(dtMs: number): void {
+    for (let i = this.gravityWells.length - 1; i >= 0; i--) {
+      const well = this.gravityWells[i];
+      well.remainingMs -= dtMs;
+      well.tickMs -= dtMs;
+      const pulse = 1 + Math.sin(this.time.now / 180) * 0.12;
+      well.circle.setScale(pulse);
+      well.circle.setAlpha(0.12 + Math.sin(this.time.now / 220) * 0.04);
+
+      const dtSec = dtMs / 1000;
+      this.enemies.forEachActive((enemy) => {
+        const dx = well.x - enemy.sprite.x;
+        const dy = well.y - enemy.sprite.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 4 && dist <= well.radius + enemy.radius) {
+          enemy.sprite.x += (dx / dist) * 120 * dtSec;
+          enemy.sprite.y += (dy / dist) * 120 * dtSec;
+        }
+      });
+      if (this.boss && this.boss.active) {
+        const dx = well.x - this.boss.sprite.x;
+        const dist = Math.hypot(dx, well.y - this.boss.sprite.y);
+        if (dist > 10 && dist <= well.radius + 60) {
+          this.boss.sprite.x += Math.sign(dx) * 18 * dtSec;
+        }
+      }
+
+      if (well.tickMs <= 0) {
+        well.tickMs = 400;
+        this.enemies.forEachActive((enemy) => {
+          if (Math.hypot(enemy.sprite.x - well.x, enemy.sprite.y - well.y) <= well.radius) {
+            this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.02) + 5);
+          }
+        });
+        this.turrets.forEachActive((turret) => {
+          if (Math.hypot(turret.sprite.x - well.x, turret.sprite.y - well.y) <= well.radius) {
+            this.damageTurret(turret, 10);
+          }
+        });
+        if (
+          this.boss &&
+          this.boss.active &&
+          Math.hypot(this.boss.sprite.x - well.x, this.boss.sprite.y - well.y) <= well.radius + 40
+        ) {
+          this.damageBoss(14);
+        }
+      }
+
+      if (well.remainingMs <= 0) {
+        well.circle.destroy();
+        this.gravityWells.splice(i, 1);
+      }
+    }
+  }
+
+  private updateChallengeState(dtMs: number): void {
+    if (this.challengeWarningMs > 0) {
+      this.challengeWarningMs -= dtMs;
+      if (this.challengeWarningMs <= 0 && this.challengeOffer) {
+        const kind = this.challengeOffer;
+        this.challengeOffer = null;
+        this.startChallenge(kind);
+      }
+    }
+
+    if (this.challengeBannerMs > 0) {
+      this.challengeBannerMs = Math.max(0, this.challengeBannerMs - dtMs);
+      if (this.challengeBannerMs === 0) {
+        const el = this.hudRoot?.querySelector<HTMLElement>('#challenge-banner');
+        el?.classList.remove('is-visible');
+      }
+    }
+
+    if (this.activeChallenge === 'blackout' && this.challengeOverlay) {
+      this.challengeOverlay.setSize(this.scale.width, this.scale.height);
+      if (this.challengeMarkers) {
+        this.challengeMarkers.clear();
+        this.challengeMarkers.fillStyle(0xf87171, 0.95);
+        this.enemies.forEachActive((enemy) => {
+          this.challengeMarkers!.fillTriangle(
+            enemy.sprite.x,
+            enemy.sprite.y,
+            enemy.sprite.x - 7,
+            enemy.sprite.y - 15,
+            enemy.sprite.x + 7,
+            enemy.sprite.y - 15
+          );
+        });
+        if (this.boss && this.boss.active) {
+          this.challengeMarkers.fillStyle(0xfacc15, 1);
+          this.challengeMarkers.fillCircle(this.boss.sprite.x, this.boss.sprite.y - 70, 9);
+        }
+        this.turrets.forEachActive((turret) => {
+          this.challengeMarkers!.fillStyle(0x38bdf8, 0.9);
+          this.challengeMarkers!.fillRect(turret.sprite.x - 5, turret.sprite.y - 22, 10, 10);
+        });
+      }
+    }
+  }
+
+  private startChallenge(kind: ChallengeKind): void {
+    this.activeChallenge = kind;
+    this.challengeRewardMult = kind === 'eliteSquad' ? 1.75 : 1;
+    this.enemyArmorMult = kind === 'ironclad' ? 0.62 : 1;
+    const info = CHALLENGE_INFO[kind];
+
+    if (kind === 'swarm') {
+      this.waveMgr.addExtraSpawns(Math.round(this.waveMgr.totalEnemiesToSpawn * 0.85));
+    } else if (kind === 'ambush') {
+      const ambushCfg = [ENEMIES.fighter, ENEMIES.tank, ENEMIES.fighter, ENEMIES.weaver, ENEMIES.scout, ENEMIES.fighter];
+      this.spawnFormation(ambushCfg.slice(0, 4), 'vee');
+      this.spawnFormation(ambushCfg.slice(4), 'flank');
+    } else if (kind === 'eliteSquad') {
+      this.spawnFormation([ENEMIES.elite, ENEMIES.elite, ENEMIES.elite], 'vee');
+    }
+
+    // Existing enemies must also feel speed / fire-rate events immediately.
+    if (kind === 'velocity' || kind === 'overdrive') {
+      this.enemies.forEachActive((enemy) => {
+        enemy.applyLiveModifiers(kind === 'velocity' ? 1.45 : 1, kind === 'overdrive' ? 0.62 : 1);
+      });
+    }
+
+    if (kind === 'blackout') {
+      this.challengeOverlay = this.add
+        .rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x020617, 0.82)
+        .setDepth(7.5)
+        .setScrollFactor(0);
+      this.challengeMarkers = this.add.graphics().setDepth(14);
+    }
+
+    this.showChallengeBanner(info.title, info.subtitle, 3600, info.color);
+    soundEngine.playBossWarning();
+  }
+
+  private endChallenge(completed: boolean): void {
+    if (this.challengeOverlay) {
+      this.challengeOverlay.destroy();
+      this.challengeOverlay = null;
+    }
+    if (this.challengeMarkers) {
+      this.challengeMarkers.destroy();
+      this.challengeMarkers = null;
+    }
+    if (completed && this.activeChallenge) {
+      soundEngine.playWaveClear();
+    }
+    this.activeChallenge = null;
+    this.challengeRewardMult = 1;
+    this.enemyArmorMult = 1;
+  }
+
+  private showChallengeBanner(title: string, subtitle: string, durationMs: number, color: string): void {
+    const el = this.hudRoot?.querySelector<HTMLElement>('#challenge-banner');
+    if (!el) return;
+    el.style.setProperty('--challenge-color', color);
+    el.innerHTML = `<strong>${title}</strong><span>${subtitle}</span>`;
+    el.hidden = false;
+    el.classList.remove('is-visible');
+    void el.offsetWidth;
+    el.classList.add('is-visible');
+    this.challengeBannerMs = durationMs;
+  }
+
+  private startTrainingArena(): void {
+    this.waveMgr.startWave(1);
+    this.trainingSpawnTimerMs = 700;
+    this.trainingBossSpawned = false;
+    if (this.trainingConfig?.spawnBoss) this.spawnTrainingBoss();
+  }
+
+  private updateTraining(dtMs: number): void {
+    const cfg = this.trainingConfig;
+    if (!cfg || !cfg.spawnEnemies) return;
+    if (this.enemies.getActiveItems().length >= cfg.enemyCount) return;
+    this.trainingSpawnTimerMs -= dtMs;
+    if (this.trainingSpawnTimerMs > 0) return;
+    this.trainingSpawnTimerMs = Math.max(350, cfg.spawnIntervalMs);
+    this.spawnTrainingEnemy();
+  }
+
+  private spawnTrainingEnemy(): void {
+    const cfg = this.trainingConfig;
+    if (!cfg) return;
+    const pool: EnemyTypeId[] =
+      cfg.enemyTypes.length > 0 ? cfg.enemyTypes : (['fighter'] as EnemyTypeId[]);
+    const type = pool[Phaser.Math.Between(0, pool.length - 1)];
+    const enemyCfg = ENEMIES[type];
+    const margin = enemyCfg.radius + 24;
+    const x = Phaser.Math.Between(margin, Math.max(margin + 10, this.scale.width - margin));
+    const enemy = this.enemies.acquire(
+      x,
+      -30,
+      enemyCfg,
+      1,
+      1,
+      1,
+      1,
+      cfg.enemiesMove,
+      cfg.enemiesShoot
+    );
+    if (enemy) {
+      enemy.reducedFlashing = saveManager.getState().settings.reducedFlashing;
+    }
+  }
+
+  private spawnTrainingBoss(): void {
+    const bossCfg = getBossForWave(10);
+    this.boss = new Boss(
+      this,
+      this.scale.width * 0.5,
+      bossCfg,
+      saveManager.getState().settings.reducedFlashing
+    );
+    this.trainingBossSpawned = true;
+  }
+
+  private restartTraining(): void {
+    this.enemies.releaseAll();
+    this.enemyBullets.releaseAll();
+    this.playerBullets.releaseAll();
+    this.turrets.releaseAll();
+    this.powerUps.releaseAll();
+    if (this.boss) {
+      this.boss.destroy();
+      this.boss = null;
+    }
+    this.falloutZones.forEach((z) => z.circle.destroy());
+    this.falloutZones = [];
+    this.falloutTimeMs = 0;
+    this.gravityWells.forEach((w) => w.circle.destroy());
+    this.gravityWells = [];
+    this.activePowerUps = [];
+    this.player.sprite.x = this.scale.width * 0.5;
+    this.player.sprite.y = this.scale.height - 130;
+    this.player.hp = this.player.maxHp;
+    this.player.shield = this.player.maxShield;
+    this.player.invulnTimerMs = 900;
+    for (const slot of this.abilities.slots) {
+      slot.activeRemainingMs = 0;
+      slot.cooldownRemainingMs = 0;
+    }
+    this.startTrainingArena();
+    this.renderModal('paused');
+  }
+
+  private toggleTrainingSetting(
+    key: keyof Pick<
+      TrainingConfig,
+      'spawnEnemies' | 'enemiesMove' | 'enemiesShoot' | 'spawnBoss' | 'unlimitedHealth' | 'invulnerableEnemies'
+    >
+  ): void {
+    const cfg = this.trainingConfig;
+    if (!cfg) return;
+    cfg[key] = !cfg[key];
+    if (key === 'spawnBoss' && cfg.spawnBoss && !this.trainingBossSpawned) {
+      this.spawnTrainingBoss();
+    }
+    if (key === 'spawnEnemies' && cfg.spawnEnemies) {
+      this.trainingSpawnTimerMs = 400;
+    }
+    if (key === 'enemiesMove' || key === 'enemiesShoot') {
+      this.enemies.forEachActive((enemy) => {
+        enemy.movementEnabled = cfg.enemiesMove;
+        enemy.shootingEnabled = cfg.enemiesShoot;
+      });
+    }
+    this.renderModal('paused');
   }
 
   private updatePowerUpsTimers(dtMs: number): void {
@@ -1337,6 +2147,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private grantCoins(rawAmount: number): void {
+    if (this.mode === 'training') return;
     const state = saveManager.getState();
     const bonusCfg = getUpgradeConfig('coinBonus');
     const mult = 1 + state.upgrades.coinBonus * (bonusCfg.perLevelValue / 100);
@@ -1344,6 +2155,7 @@ export class GameScene extends Phaser.Scene {
     state.coins += finalCoins;
     state.stats.totalCoinsEarned += finalCoins;
     this.runCoinsEarned += finalCoins;
+    this.trackDailyCoins(finalCoins);
     saveManager.persistDeferred(state);
   }
 
@@ -1402,9 +2214,10 @@ export class GameScene extends Phaser.Scene {
 
       // 1. Player bullet vs Destructible Enemy Bullets
       this.enemyBullets.forEachActive((eb) => {
-        if (consumed || !eb.active) return;
+        if (consumed || !eb.active || bullet.hitTargets.has(eb)) return;
         const dist = Math.hypot(bullet.sprite.x - eb.sprite.x, bullet.sprite.y - eb.sprite.y);
         if (dist <= bullet.radius + eb.radius + 4) {
+          bullet.hitTargets.add(eb);
           const flakDmg = Math.round(bullet.damage * this.bulletBusterMult);
           const bx = eb.sprite.x;
           const by = eb.sprite.y;
@@ -1416,19 +2229,26 @@ export class GameScene extends Phaser.Scene {
           if (!bullet.piercing) {
             consumed = true;
           }
+          if (bullet.explosiveRadius > 0) {
+            this.explodePlayerBullet(bullet, bx, by);
+          }
         }
       });
 
       // 2. Player bullet vs Stationary Turrets
       if (!consumed) {
         this.turrets.forEachActive((turret) => {
-          if (consumed || !turret.active) return;
+          if (consumed || !turret.active || bullet.hitTargets.has(turret)) return;
           const dist = Math.hypot(
             bullet.sprite.x - turret.sprite.x,
             bullet.sprite.y - turret.sprite.y
           );
           if (dist <= bullet.radius + turret.radius) {
+            bullet.hitTargets.add(turret);
             this.damageTurret(turret, Math.round(bullet.damage * this.bulletBusterMult));
+            if (bullet.explosiveRadius > 0) {
+              this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
+            }
             if (!bullet.piercing) {
               consumed = true;
             }
@@ -1439,13 +2259,17 @@ export class GameScene extends Phaser.Scene {
       // 3. Player bullet vs Enemies
       if (!consumed) {
         this.enemies.forEachActive((enemy) => {
-          if (consumed || !enemy.active) return;
+          if (consumed || !enemy.active || bullet.hitTargets.has(enemy)) return;
           const dist = Math.hypot(
             bullet.sprite.x - enemy.sprite.x,
             bullet.sprite.y - enemy.sprite.y
           );
           if (dist <= bullet.radius + enemy.radius) {
+            bullet.hitTargets.add(enemy);
             this.damageEnemy(enemy, bullet.damage);
+            if (bullet.explosiveRadius > 0) {
+              this.explodePlayerBullet(bullet, enemy.sprite.x, enemy.sprite.y);
+            }
             if (!bullet.piercing) {
               consumed = true;
             }
@@ -1461,6 +2285,9 @@ export class GameScene extends Phaser.Scene {
         );
         if (dist <= bullet.radius + this.boss.radius) {
           this.damageBoss(bullet.damage);
+          if (bullet.explosiveRadius > 0) {
+            this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
+          }
           consumed = true;
         }
       }
@@ -1514,7 +2341,7 @@ export class GameScene extends Phaser.Scene {
 
   private damageTurret(turret: Turret, amount: number): void {
     if (!turret.active) return;
-    turret.hp -= amount;
+    turret.hp -= amount * this.enemyArmorMult;
     turret.flashHit();
     soundEngine.playHit();
     this.spawnBurst(turret.sprite.x, turret.sprite.y, 0x38bdf8, 5);
@@ -1528,21 +2355,31 @@ export class GameScene extends Phaser.Scene {
       turret.deactivate();
       this.runEnemiesDefeated += 1;
 
-      const state = saveManager.getState();
-      state.stats.totalEnemiesDefeated += 1;
-      evaluateAchievements(state);
-      saveManager.persistDeferred(state);
+      if (this.mode === 'classic') {
+        const state = saveManager.getState();
+        state.stats.totalEnemiesDefeated += 1;
+        this.trackDailyKill();
+        this.addShipMasteryXp(2);
+        evaluateAchievements(state);
+        saveManager.persistDeferred(state);
+        this.spawnCoins(tx, ty, reward * this.challengeRewardMult);
+        this.rollPowerUpDrop(tx, ty, dropChance);
+      }
 
       soundEngine.playExplosion(false);
       this.spawnBurst(tx, ty, 0xf97316, 16);
-      this.spawnCoins(tx, ty, reward);
-      this.rollPowerUpDrop(tx, ty, dropChance);
     }
   }
 
   private damageEnemy(enemy: Enemy, amount: number): void {
     if (!enemy.active) return;
-    enemy.hp -= amount;
+    if (this.mode === 'training' && this.trainingConfig?.invulnerableEnemies) {
+      enemy.flashHit();
+      soundEngine.playHit();
+      this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 3);
+      return;
+    }
+    enemy.hp -= amount * this.enemyArmorMult;
     enemy.flashHit();
     soundEngine.playHit();
     this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfbbf24, 5);
@@ -1557,15 +2394,19 @@ export class GameScene extends Phaser.Scene {
       this.waveMgr.defeatedCount += 1;
       this.runEnemiesDefeated += 1;
 
-      const state = saveManager.getState();
-      state.stats.totalEnemiesDefeated += 1;
-      evaluateAchievements(state);
-      saveManager.persistDeferred(state);
+      if (this.mode === 'classic') {
+        const state = saveManager.getState();
+        state.stats.totalEnemiesDefeated += 1;
+        this.trackDailyKill();
+        this.addShipMasteryXp(2);
+        evaluateAchievements(state);
+        saveManager.persistDeferred(state);
+        this.spawnCoins(ex, ey, reward * this.challengeRewardMult);
+        this.rollPowerUpDrop(ex, ey, dropChance);
+      }
 
       soundEngine.playExplosion(false);
       this.spawnBurst(ex, ey, 0xf97316, 12);
-      this.spawnCoins(ex, ey, reward);
-      this.rollPowerUpDrop(ex, ey, dropChance);
     }
   }
 
@@ -1587,9 +2428,13 @@ export class GameScene extends Phaser.Scene {
       this.runBossesDefeated += 1;
 
       const state = saveManager.getState();
-      state.stats.totalBossesDefeated += 1;
-      evaluateAchievements(state);
-      saveManager.persist(state);
+      if (this.mode === 'classic') {
+        state.stats.totalBossesDefeated += 1;
+        this.trackDailyBoss();
+        this.addShipMasteryXp(80);
+        evaluateAchievements(state);
+        saveManager.persist(state);
+      }
 
       soundEngine.playExplosion(true);
       if (state.settings.shakeLevel !== 'off') {
@@ -1598,17 +2443,28 @@ export class GameScene extends Phaser.Scene {
       }
       this.triggerShockwave(bx, by, 0xfacc15);
       this.spawnBurst(bx, by, 0xfacc15, 28);
-      this.spawnCoins(bx, by, reward);
-      for (let i = 0; i < drops; i++) {
-        this.rollPowerUpDrop(bx + (i - 1) * 20, by, 1.0);
+      if (this.mode === 'classic') {
+        this.spawnCoins(bx, by, reward * this.challengeRewardMult);
+        for (let i = 0; i < drops; i++) {
+          this.rollPowerUpDrop(bx + (i - 1) * 20, by, 1.0);
+        }
+        this.saveProgressNow();
       }
-      this.saveProgressNow();
     }
   }
 
   private damagePlayer(rawAmount: number): void {
-    const res = this.player.applyDamage(rawAmount);
+    const armorBoost = this.hasActivePowerUp('armorBoost') ? 0.65 : 1;
+    const res = this.player.applyDamage(rawAmount * armorBoost);
     if (!res.damaged) return;
+
+    if (this.mode === 'training' && this.trainingConfig?.unlimitedHealth) {
+      this.player.hp = this.player.maxHp;
+      this.player.shield = this.player.maxShield;
+      this.player.invulnTimerMs = Math.max(this.player.invulnTimerMs, 320);
+      soundEngine.playPlayerHit();
+      return;
+    }
 
     const state = saveManager.getState();
     soundEngine.playExplosion(res.died);
@@ -1628,6 +2484,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private saveProgressNow(): void {
+    if (this.mode === 'training') return;
     const state = saveManager.getState();
     state.stats.totalPlaytimeSec += Math.floor(this.runDurationMs / 1000);
     this.runDurationMs %= 1000;
@@ -1737,7 +2594,14 @@ export class GameScene extends Phaser.Scene {
             <button type="button" id="hud-pause-btn" class="hud-icon-btn" title="Pause (ESC)" aria-label="Pause">${UI_ICONS.pause}</button>
           </div>
         </div>
+        <div class="hud-event-row">
+          <span id="hud-mode" class="hud-mode-chip" hidden>TRAINING</span>
+          <span id="hud-challenge" class="hud-event-chip" hidden></span>
+          <span id="hud-daily" class="hud-event-chip is-daily" hidden></span>
+          <span id="hud-fallout" class="hud-event-chip is-fallout" hidden></span>
+        </div>
         <div id="hud-announce" class="hud-announce" hidden></div>
+        <div id="challenge-banner" class="challenge-banner" hidden></div>
         <div class="hud-status">
           <div class="meter-line">
             ${UI_ICONS.hp}
@@ -1766,6 +2630,15 @@ export class GameScene extends Phaser.Scene {
     `;
 
     layer.appendChild(this.hudRoot);
+
+    if (this.mode === 'training') {
+      this.showChallengeBanner(
+        'TRAINING ARENA',
+        'Free play active. No coins, stats, mastery or achievements are awarded.',
+        5200,
+        '#22d3ee'
+      );
+    }
 
     const pauseBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-pause-btn')!;
     this.stopUiPropagation(pauseBtn);
@@ -1826,24 +2699,34 @@ export class GameScene extends Phaser.Scene {
 
     // 1. Top wave & counters
     const wave = this.waveMgr.currentWave;
-    if (wave !== this.lastHudWave) {
+    if (this.mode === 'training') {
+      if (this.lastHudWave !== -2) {
+        this.lastHudWave = -2;
+        els.wave.textContent = '∞';
+      }
+    } else if (wave !== this.lastHudWave) {
       this.lastHudWave = wave;
       els.wave.textContent = String(wave);
     }
     els.waveBadge.classList.toggle('is-pulse', this.wavePulseTimerMs > 0);
 
+    // Classic mode is a pure wave survival mode: no sector or location labels.
     if (wave !== this.lastAnnounceWave) {
       this.lastAnnounceWave = wave;
-      const sector = this.waveMgr.getSectorTheme();
-      const sectorLabel = sector.replace(/([A-Z])/g, ' $1').trim().toUpperCase();
-      els.announce.textContent = this.waveMgr.isBossWave(wave)
-        ? `WAVE ${wave}  •  BOSS INCOMING`
-        : `WAVE ${wave}  •  ${sectorLabel}`;
+      if (this.mode === 'training') {
+        els.announce.textContent = 'TRAINING ARENA';
+      } else {
+        els.announce.textContent = this.waveMgr.isBossWave(wave)
+          ? `WAVE ${wave}  •  BOSS INCOMING`
+          : `WAVE ${wave}`;
+      }
       els.announce.hidden = false;
       els.announce.classList.remove('is-visible');
       void els.announce.offsetWidth;
       els.announce.classList.add('is-visible');
     }
+
+    this.renderEventChips();
 
     const remaining = this.waveMgr.getRemainingCount(
       this.enemies.getActiveItems().length,
@@ -1959,6 +2842,76 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private renderEventChips(): void {
+    if (!this.hudRoot) return;
+    const setChip = (el: HTMLElement | null, text: string): void => {
+      if (!el) return;
+      if (el.dataset.sig !== text) {
+        el.dataset.sig = text;
+        el.textContent = text;
+      }
+      el.hidden = text.length === 0;
+    };
+
+    const modeEl = this.hudRoot.querySelector<HTMLElement>('#hud-mode');
+    setChip(modeEl, this.mode === 'training' ? 'TRAINING' : '');
+
+    const challengeEl = this.hudRoot.querySelector<HTMLElement>('#hud-challenge');
+    let challengeText = '';
+    if (this.challengeOffer) {
+      const info = CHALLENGE_INFO[this.challengeOffer];
+      challengeText = `⚠ ${info.title} • T-${Math.ceil(this.challengeWarningMs / 1000)}s`;
+    } else if (this.activeChallenge) {
+      challengeText = `EVENT: ${CHALLENGE_INFO[this.activeChallenge].title}`;
+    }
+    setChip(challengeEl, challengeText);
+    if (challengeEl && this.activeChallenge) {
+      challengeEl.style.setProperty('--chip-color', CHALLENGE_INFO[this.activeChallenge].color);
+    }
+
+    const dailyEl = this.hudRoot.querySelector<HTMLElement>('#hud-daily');
+    const state = saveManager.getState();
+    let dailyText = '';
+    if (this.mode === 'classic' && this.dailyActive) {
+      const def = getDailyForDate(state.daily.dateKey);
+      const progress = this.getDailyProgressValue(def.goal);
+      dailyText = `DAILY: ${def.name.toUpperCase()} ${Math.min(progress, def.target)}/${def.target}`;
+    }
+    setChip(dailyEl, dailyText);
+
+    const falloutEl = this.hudRoot.querySelector<HTMLElement>('#hud-fallout');
+    setChip(
+      falloutEl,
+      this.falloutTimeMs > 0 ? `☢ RADIATION FALLOUT • ${Math.ceil(this.falloutTimeMs / 1000)}s` : ''
+    );
+  }
+
+  private renderTrainingPausePanel(): string {
+    const cfg = this.trainingConfig;
+    if (!cfg) return '';
+    const toggle = (key: string, label: string, on: boolean): string =>
+      `<button type="button" class="toggle-btn ${on ? 'on' : ''}" data-training-toggle="${key}">${label}: ${on ? 'ON' : 'OFF'}</button>`;
+    return `
+      <div class="training-pause-panel">
+        <h3>TRAINING CONTROLS</h3>
+        <div class="toggle-grid">
+          ${toggle('spawnEnemies', 'ENEMIES', cfg.spawnEnemies)}
+          ${toggle('enemiesMove', 'ENEMY MOVEMENT', cfg.enemiesMove)}
+          ${toggle('enemiesShoot', 'ENEMY FIRE', cfg.enemiesShoot)}
+          ${toggle('spawnBoss', 'BOSS', cfg.spawnBoss)}
+          ${toggle('unlimitedHealth', 'GOD MODE', cfg.unlimitedHealth)}
+          ${toggle('invulnerableEnemies', 'ENEMY ARMOR', cfg.invulnerableEnemies)}
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="training-spawn-btn" class="btn-secondary">SPAWN 5 HOSTILES</button>
+          <button type="button" id="training-clear-btn" class="btn-secondary">CLEAR HOSTILES</button>
+          <button type="button" id="training-restart-btn" class="btn-secondary">RESTART ARENA</button>
+          <button type="button" id="training-hub-btn" class="btn-secondary">STOP TRAINING</button>
+        </div>
+      </div>
+    `;
+  }
+
   private renderModal(mode: 'none' | 'paused' | 'gameover'): void {
     if (!this.hudEls) return;
     const host = this.hudEls.modalHost;
@@ -1978,6 +2931,7 @@ export class GameScene extends Phaser.Scene {
             <button type="button" id="modal-music-btn" class="toggle-btn ${set.musicEnabled ? 'on' : ''}">${set.musicEnabled ? UI_ICONS.musicOn : UI_ICONS.musicOff} Music</button>
             <button type="button" id="modal-sfx-btn" class="toggle-btn ${set.sfxEnabled ? 'on' : ''}">${set.sfxEnabled ? UI_ICONS.sfxOn : UI_ICONS.sfxOff} Sound</button>
           </div>
+          ${this.mode === 'training' ? this.renderTrainingPausePanel() : ''}
           <div class="modal-actions">
             <button type="button" id="hud-resume-btn" class="btn-primary">RESUME</button>
             <button type="button" id="hud-hub-btn" class="btn-secondary">RETURN TO HUB</button>
@@ -2006,6 +2960,41 @@ export class GameScene extends Phaser.Scene {
       });
 
       host.querySelector<HTMLButtonElement>('#hud-hub-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.exitToHub();
+      });
+
+      host.querySelectorAll<HTMLButtonElement>('[data-training-toggle]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const key = btn.dataset.trainingToggle as
+            | 'spawnEnemies'
+            | 'enemiesMove'
+            | 'enemiesShoot'
+            | 'spawnBoss'
+            | 'unlimitedHealth'
+            | 'invulnerableEnemies'
+            | undefined;
+          if (key) this.toggleTrainingSetting(key);
+        });
+      });
+
+      host.querySelector<HTMLButtonElement>('#training-spawn-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        for (let i = 0; i < 5; i++) this.spawnTrainingEnemy();
+      });
+
+      host.querySelector<HTMLButtonElement>('#training-clear-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.enemies.releaseAll();
+      });
+
+      host.querySelector<HTMLButtonElement>('#training-restart-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.restartTraining();
+      });
+
+      host.querySelector<HTMLButtonElement>('#training-hub-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         this.exitToHub();
       });
@@ -2089,6 +3078,17 @@ export class GameScene extends Phaser.Scene {
     this.shockwaveRing = null;
     this.playerLaserGfx?.destroy();
     this.playerLaserGfx = null;
+    this.falloutZones.forEach((z) => z.circle.destroy());
+    this.falloutZones = [];
+    this.falloutTimeMs = 0;
+    this.gravityWells.forEach((w) => w.circle.destroy());
+    this.gravityWells = [];
+    this.challengeOverlay?.destroy();
+    this.challengeOverlay = null;
+    this.challengeMarkers?.destroy();
+    this.challengeMarkers = null;
+    this.nukeFlashEl?.remove();
+    this.nukeFlashEl = null;
     for (const d of this.droneSprites) d.destroy();
     this.droneSprites = [];
     this.playerBullets?.releaseAll();

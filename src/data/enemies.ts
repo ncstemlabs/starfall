@@ -4,6 +4,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   scout: {
     id: 'scout',
     name: 'Valkyrie Scout',
+    description: 'Fast zigzag skirmisher. Weak hull, but hard to track in groups.',
     hp: 30,
     speed: 150,
     damage: 10,
@@ -21,6 +22,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   fighter: {
     id: 'fighter',
     name: 'Crimson Raider',
+    description: 'Line attacker with steady aimed shots. The backbone of most waves.',
     hp: 54,
     speed: 125,
     damage: 15,
@@ -38,6 +40,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   swarm: {
     id: 'swarm',
     name: 'Hive Drone',
+    description: 'Tiny, erratic drone with a weak shot. Dangerous in numbers.',
     hp: 18,
     speed: 175,
     damage: 8,
@@ -55,6 +58,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   sniper: {
     id: 'sniper',
     name: 'Void Stalker',
+    description: 'Slow tracker that fires a fast heavy orb. It leads your movement.',
     hp: 44,
     speed: 92,
     damage: 20,
@@ -72,6 +76,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   weaver: {
     id: 'weaver',
     name: 'Phase Weaver',
+    description: 'Circles across the lane and fires 3-shot fans. Hits hard in packs.',
     hp: 62,
     speed: 125,
     damage: 15,
@@ -89,6 +94,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   bomber: {
     id: 'bomber',
     name: 'Cinder Hauler',
+    description: 'Dives toward your ship and spreads 3 bombs. Slow, but durable.',
     hp: 84,
     speed: 86,
     damage: 22,
@@ -106,6 +112,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   tank: {
     id: 'tank',
     name: 'Bastion Goliath',
+    description: 'Armoured siege craft. Soaks damage and fires wide 3-shot spreads.',
     hp: 190,
     speed: 66,
     damage: 26,
@@ -123,6 +130,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   lancer: {
     id: 'lancer',
     name: 'Rift Lancer',
+    description: 'Very fast diver that fires one heavy orb. Kill it before it reaches you.',
     hp: 96,
     speed: 175,
     damage: 24,
@@ -140,6 +148,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   elite: {
     id: 'elite',
     name: 'Abyssal Praetor',
+    description: 'Elite hunter with high health and a fast twin shot. Boss escorts use this hull.',
     hp: 165,
     speed: 132,
     damage: 26,
@@ -157,6 +166,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyConfig> = {
   sentinel: {
     id: 'sentinel',
     name: 'Iron Sentinel',
+    description: 'Slow armoured gun platform. Its 5-shot fan covers a wide lane.',
     hp: 145,
     speed: 82,
     damage: 26,

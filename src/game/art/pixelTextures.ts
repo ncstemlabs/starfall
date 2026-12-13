@@ -979,6 +979,83 @@ export function generateAllPixelTextures(scene: Phaser.Scene): void {
 
   drawPixelGrid(
     scene,
+    'proj_rapid',
+    [
+      '..W..',
+      '.WCW.',
+      '.WCW.',
+      '..C..',
+      '..C..'
+    ],
+    { W: 0xffffff, C: 0x7dd3fc },
+    2
+  );
+
+  drawPixelGrid(
+    scene,
+    'proj_slug',
+    [
+      '..OOO..',
+      '.OWWWO.',
+      'OWWCCWO',
+      'OWCCCCW',
+      'OWWCCWO',
+      '.OCCCO.',
+      '..OOO..'
+    ],
+    { O: 0x7c2d12, W: 0xfff7ed, C: 0xf97316 },
+    2
+  );
+
+  drawPixelGrid(
+    scene,
+    'proj_rail',
+    [
+      '..W..',
+      '.WCW.',
+      '.WCW.',
+      '.WCW.',
+      '.WCW.',
+      '.WCW.',
+      '..W..'
+    ],
+    { W: 0xffffff, C: 0xc084fc },
+    2
+  );
+
+  drawPixelGrid(
+    scene,
+    'proj_boom',
+    [
+      '..OOO..',
+      '.OYYYO.',
+      'OYWWWYO',
+      'OYWCCWY',
+      'OYWWWYO',
+      '.OYYYO.',
+      '..OOO..'
+    ],
+    { O: 0x713f12, Y: 0xfacc15, W: 0xfef9c3, C: 0xef4444 },
+    2
+  );
+
+  drawPixelGrid(
+    scene,
+    'proj_scatter',
+    [
+      '.W...W.',
+      '.CW.CW.',
+      '.CW.CW.',
+      '..C.C..',
+      '..CCC..',
+      '...C...'
+    ],
+    { W: 0xffffff, C: 0xfb7185 },
+    2
+  );
+
+  drawPixelGrid(
+    scene,
     'orbital_drone',
     [
       '..OOOO..',
@@ -1212,6 +1289,42 @@ export function generateAllPixelTextures(scene: Phaser.Scene): void {
         '..OOOOOOOO..'
       ],
       palette: { O: 0x3b0764, B: 0xc084fc, D: 0x7e22ce, W: 0xfaf5ff }
+    },
+    {
+      key: 'powerup_timeSlow',
+      grid: [
+        '..OOOOOOOO..',
+        '.OBBBBBBBBO.',
+        'OBDDDDDDDDBO',
+        'OBDWWDDWWDDO',
+        'OBDBBDDDBDDO',
+        'OBDBBDDDBDDO',
+        'OBDBBDDDBDDO',
+        'OBDDWWWWDDDO',
+        'OBDDDWWDDDDO',
+        'OBDDDDDDDDBO',
+        '.OBBBBBBBBO.',
+        '..OOOOOOOO..'
+      ],
+      palette: { O: 0x172554, B: 0x60a5fa, D: 0x1d4ed8, W: 0xdbeafe }
+    },
+    {
+      key: 'powerup_armorBoost',
+      grid: [
+        '..OOOOOOOO..',
+        '.OBBBBBBBBO.',
+        'OBDDDDDDDDBO',
+        'OBDDDWWDDDDO',
+        'OBDWWWWWWDDO',
+        'OBWWDDDDWWBO',
+        'OBWDDDDDDWBO',
+        'OBWDDDDDDWBO',
+        'OBDWDDDDWDDO',
+        'OBDDDDDDDDBO',
+        '.OBBBBBBBBO.',
+        '..OOOOOOOO..'
+      ],
+      palette: { O: 0x1a2e05, B: 0xa3e635, D: 0x4d7c0f, W: 0xf7fee7 }
     },
     {
       key: 'powerup_overcharge',

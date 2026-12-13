@@ -10,7 +10,8 @@ export type UpgradeId =
   | 'critChance'
   | 'abilityCooldown'
   | 'bulletBuster'
-  | 'magnetRange';
+  | 'magnetRange'
+  | 'shieldReduction';
 
 export type AbilityId =
   | 'doubleShot'
@@ -24,7 +25,10 @@ export type AbilityId =
   | 'nanoRepair'
   | 'bulletEater'
   | 'starfallRain'
-  | 'tripleSpread';
+  | 'tripleSpread'
+  | 'gravityWell'
+  | 'phaseDash'
+  | 'nuke';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -40,31 +44,6 @@ export type EnemyTypeId =
   | 'lancer'
   | 'sentinel';
 
-export type ControlAction =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
-  | 'fire'
-  | 'ability1'
-  | 'ability2'
-  | 'ability3';
-
-export type KeyBindings = Record<ControlAction, string>;
-
-export type ShakeLevel = 'off' | 'low' | 'normal';
-
-export const DEFAULT_KEY_BINDINGS: KeyBindings = {
-  up: 'KeyW',
-  down: 'KeyS',
-  left: 'KeyA',
-  right: 'KeyD',
-  fire: 'KeyJ',
-  ability1: 'Space',
-  ability2: 'ShiftLeft',
-  ability3: 'AltLeft'
-};
-
 export type BossId =
   | 'harbinger'
   | 'devourer'
@@ -78,7 +57,9 @@ export type PowerUpType =
   | 'rapidFire'
   | 'damageBoost'
   | 'coinMagnet'
-  | 'overcharge';
+  | 'overcharge'
+  | 'timeSlow'
+  | 'armorBoost';
 
 export type MovementPattern =
   | 'straight'
@@ -96,11 +77,63 @@ export type SectorThemeId =
   | 'solarFrontier'
   | 'unknownSector';
 
+export type ShipClass = 'fighter' | 'interceptor' | 'tank' | 'heavy' | 'support' | 'stealth';
+
+export type ProjectileId =
+  | 'standard'
+  | 'rapid'
+  | 'heavy'
+  | 'rail'
+  | 'explosive'
+  | 'scatter';
+
+export type ChallengeKind =
+  | 'swarm'
+  | 'ironclad'
+  | 'velocity'
+  | 'blackout'
+  | 'overdrive'
+  | 'ambush'
+  | 'eliteSquad';
+
+export type ControlAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'fire'
+  | 'ability1'
+  | 'ability2'
+  | 'ability3'
+  | 'ability4'
+  | 'ability5'
+  | 'ability6';
+
+export type KeyBindings = Record<ControlAction, string>;
+
+export type ShakeLevel = 'off' | 'low' | 'normal';
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  up: 'KeyW',
+  down: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  fire: 'KeyJ',
+  ability1: 'Space',
+  ability2: 'ShiftLeft',
+  ability3: 'AltLeft',
+  ability4: 'Digit4',
+  ability5: 'Digit5',
+  ability6: 'Digit6'
+};
+
 export interface ShipConfig {
   id: string;
   name: string;
   role: string;
+  shipClass: ShipClass;
   description: string;
+  special: string;
   cost: number;
   unlockWave?: number;
   baseHp: number;
@@ -109,6 +142,8 @@ export interface ShipConfig {
   damage: number;
   fireIntervalMs: number;
   armor: number; // 0 to 0.75 damage reduction
+  shieldReduction: number; // extra shield-only damage reduction, 0 to 0.75
+  abilitySlots: number;
   primaryColor: string;
   accentColor: string;
   engineColor: string;
@@ -141,6 +176,7 @@ export interface AbilityConfig {
 export interface EnemyConfig {
   id: EnemyTypeId;
   name: string;
+  description: string;
   hp: number;
   speed: number;
   damage: number;
@@ -160,6 +196,7 @@ export interface BossConfig {
   id: BossId;
   name: string;
   title: string;
+  description: string;
   waveMilestone: number;
   baseHp: number;
   coinReward: number;
@@ -172,6 +209,7 @@ export interface BossConfig {
 export interface CosmeticPalette {
   id: string;
   name: string;
+  description: string;
   cost: number;
   unlockWave?: number;
   hullColor: string;
@@ -185,6 +223,7 @@ export interface AchievementDef {
   title: string;
   description: string;
   target: number;
+  rewardCoins: number;
 }
 
 export interface GameSettings {
@@ -208,8 +247,26 @@ export interface PlayerStats {
   totalCoinsEarned: number;
   totalRunsPlayed: number;
   totalPlaytimeSec: number;
+  totalNukesUsed: number;
+  totalChallengesCompleted: number;
+  totalDailiesCompleted: number;
   shipUsage: Record<string, number>;
   abilityUsage: Record<AbilityId, number>;
+}
+
+export interface MasteryState {
+  xp: number;
+  claimed: string[];
+}
+
+export interface DailyState {
+  dateKey: string;
+  kills: number;
+  bosses: number;
+  coins: number;
+  abilityUses: number;
+  bestWave: number;
+  claimed: boolean;
 }
 
 export interface SaveDataV1 {
@@ -222,6 +279,14 @@ export interface SaveDataV1 {
   equippedAbilities: AbilityId[];
   unlockedCosmetics: string[];
   selectedCosmeticId: string;
+  unlockedProjectiles: ProjectileId[];
+  selectedProjectileId: ProjectileId;
+  discoveredEnemies: string[];
+  discoveredBosses: string[];
+  shipMastery: Record<string, MasteryState>;
+  unlockedTitles: string[];
+  selectedTitle: string;
+  daily: DailyState;
   stats: PlayerStats;
   unlockedAchievements: string[];
   settings: GameSettings;
@@ -240,4 +305,19 @@ export interface RunSummary {
   coinsEarned: number;
   reviveUsed: boolean;
   durationSec: number;
+}
+
+export interface TrainingConfig {
+  spawnEnemies: boolean;
+  enemiesMove: boolean;
+  enemiesShoot: boolean;
+  enemyTypes: EnemyTypeId[];
+  enemyCount: number;
+  spawnIntervalMs: number;
+  spawnBoss: boolean;
+  shipId: string;
+  abilities: AbilityId[];
+  projectileId: ProjectileId;
+  unlimitedHealth: boolean;
+  invulnerableEnemies: boolean;
 }
