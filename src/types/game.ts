@@ -31,7 +31,9 @@ export type AbilityId =
   | 'nuke'
   | 'piercingRounds'
   | 'shieldSurge'
-  | 'afterburner';
+  | 'afterburner'
+  | 'fireBreath'
+  | 'rearGuard';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -126,7 +128,10 @@ export type ProjectileId =
   | 'heavy'
   | 'rail'
   | 'explosive'
-  | 'scatter';
+  | 'scatter'
+  | 'plasma'
+  | 'needle'
+  | 'arc';
 
 export type ChallengeKind =
   | 'swarm'

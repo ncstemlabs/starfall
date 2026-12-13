@@ -320,6 +320,11 @@ export class GameScene extends Phaser.Scene {
   private falloutTimeMs = 0;
   private gravityWells: GravityWell[] = [];
   private nukeFlashEl: HTMLElement | null = null;
+  /** Five second chain detonation window after a NUKE. */
+  private nukeChainMs = 0;
+  private nukeChainTickMs = 0;
+  /** Fire Breath damage-over-time on bosses. */
+  private bossBurns = new Map<Boss, { remainingMs: number; tickMs: number; damage: number }>();
 
   // Turret spawn cadence
   private turretSpawnTimerMs = 4800;
@@ -1248,6 +1253,8 @@ export class GameScene extends Phaser.Scene {
       this.applyEnemyTimeScale(this.aimSlowMs > 0 ? 0.6 : 1);
     }
     this.updateModeTimers(dtMs);
+    this.updateNukeChain(dtMs);
+    this.updateBurns(dtMs);
     this.updateFallout(dtMs);
     this.updateGravityWells(dtMs);
     this.updateModeWaves(dtMs);
@@ -1624,6 +1631,16 @@ export class GameScene extends Phaser.Scene {
         targetY = t.sprite.y;
       }
     });
+    // Drones also shoot down enemy fire, just like the bullets themselves.
+    this.enemyBullets.forEachActive((b) => {
+      if (!b.active) return;
+      const d = Math.hypot(b.sprite.x - px, b.sprite.y - py) * 0.8;
+      if (d < bestDist) {
+        bestDist = d;
+        targetX = b.sprite.x;
+        targetY = b.sprite.y;
+      }
+    });
     if (this.boss && this.boss.active && bestDist === Infinity) {
       targetX = this.boss.sprite.x;
       targetY = this.boss.sprite.y;
@@ -1729,8 +1746,12 @@ export class GameScene extends Phaser.Scene {
     const py = this.player.sprite.y - 20;
     const laserActive = this.abilities.isActive('laserCannon');
     const spreadActive = this.abilities.isActive('tripleSpread');
+    const fireActive = this.abilities.isActive('fireBreath');
+    const rearActive = this.abilities.isActive('rearGuard');
     const projTex = laserActive ? 'proj_laser' : projCfg.textureKey;
-    const finalTint = laserActive
+    const finalTint = fireActive
+      ? 0xff9a3c
+      : laserActive
       ? undefined
       : isCrit
       ? 0xfef08a
@@ -1764,8 +1785,65 @@ export class GameScene extends Phaser.Scene {
       this.playerBullets.acquire(px, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
     }
 
+    // Aft Battery: the same volley also leaves the hull backwards.
+    if (rearActive) {
+      const rearDmg = Math.max(1, Math.round(baseDmg * 0.85));
+      const rearSpeed = speed * 0.92;
+      this.playerBullets.acquire(px - 10, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      this.playerBullets.acquire(px + 10, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+    }
+
     this.player.triggerMuzzleFlash();
     soundEngine.playShoot();
+  }
+
+  /** Fire Breath: a burning round lights the hull for 5 seconds. */
+  private applyBurn(enemy: Enemy, hitDamage: number): void {
+    enemy.burnRemainingMs = 5000;
+    enemy.burnTickMs = 400;
+    enemy.burnDamage = Math.max(2, Math.round(hitDamage * 0.07));
+  }
+
+  private applyBossBurn(boss: Boss, hitDamage: number): void {
+    const entry = this.bossBurns.get(boss);
+    const damage = Math.max(4, Math.round(hitDamage * 0.07));
+    if (entry) {
+      entry.remainingMs = 5000;
+      entry.damage = Math.max(entry.damage, damage);
+      return;
+    }
+    this.bossBurns.set(boss, { remainingMs: 5000, tickMs: 400, damage });
+  }
+
+  /** Ticks fire damage on burning hulls and bosses. */
+  private updateBurns(dtMs: number): void {
+    this.enemies.forEachActive((enemy) => {
+      if (enemy.burnRemainingMs <= 0) return;
+      enemy.burnRemainingMs = Math.max(0, enemy.burnRemainingMs - dtMs);
+      enemy.burnTickMs -= dtMs;
+      if (enemy.burnTickMs > 0) return;
+      enemy.burnTickMs = 400;
+      this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xfb923c, 2);
+      this.damageEnemy(enemy, enemy.burnDamage);
+    });
+
+    for (const [boss, burn] of [...this.bossBurns]) {
+      if (!boss.active) {
+        this.bossBurns.delete(boss);
+        continue;
+      }
+      burn.remainingMs = Math.max(0, burn.remainingMs - dtMs);
+      if (burn.remainingMs <= 0) {
+        this.bossBurns.delete(boss);
+        continue;
+      }
+      burn.tickMs -= dtMs;
+      if (burn.tickMs > 0) continue;
+      burn.tickMs = 400;
+      const safe = Math.min(Math.max(0, boss.hp + boss.shield - 1), burn.damage);
+      if (safe > 0) boss.applyDamage(safe);
+      boss.flashHit();
+    }
   }
 
   public triggerAbilitySlot(index: number): void {
@@ -1923,6 +2001,19 @@ export class GameScene extends Phaser.Scene {
       );
       this.triggerShockwave(px, py, 0x38bdf8);
       this.spawnBurst(px, py, 0x38bdf8, 18);
+    } else if (activated === 'fireBreath') {
+      this.triggerShockwave(px, py, 0xfb923c);
+      this.spawnBurst(px, py, 0xfb923c, 22);
+      this.showChallengeBanner(
+        'FIRE BREATH',
+        'Every round burns. Hulls hit by a burning round take damage for 5s.',
+        2400,
+        '#fb923c'
+      );
+    } else if (activated === 'rearGuard') {
+      this.triggerShockwave(px, py, 0xf472b6);
+      this.spawnBurst(px, py, 0xf472b6, 18);
+      this.showChallengeBanner('AFT BATTERY', 'Rear turret online for 8 seconds.', 2200, '#f472b6');
     } else if (activated === 'nuke') {
       this.performNuke();
     }
@@ -2548,9 +2639,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     soundEngine.playNuke();
+    soundEngine.playBossWarning();
     const shakeLevel = state.settings.shakeLevel;
     if (shakeLevel !== 'off') {
-      this.cameras.main.shake(900, shakeLevel === 'low' ? 0.01 : 0.022);
+      this.cameras.main.shake(1400, shakeLevel === 'low' ? 0.012 : 0.03);
     }
 
     const reducedFlash = state.settings.reducedFlashing;
@@ -2563,43 +2655,38 @@ export class GameScene extends Phaser.Scene {
       window.setTimeout(() => {
         flash.remove();
         if (this.nukeFlashEl === flash) this.nukeFlashEl = null;
-      }, reducedFlash ? 1100 : 2000);
+      }, reducedFlash ? 1600 : 3000);
     }
 
     const centerX = this.scale.width * 0.5;
     const centerY = this.scale.height * 0.42;
-    const blast = this.add
-      .circle(centerX, centerY, 40, 0xfef9c3, 0.6)
-      .setStrokeStyle(6, 0xffffff, 1)
-      .setDepth(14);
-    this.tweens.add({
-      targets: blast,
-      scale: 14,
-      alpha: 0,
-      duration: 900,
-      ease: 'Cubic.easeOut',
-      onComplete: () => blast.destroy()
-    });
-    this.triggerShockwave(centerX, centerY, 0xfacc15);
-    this.spawnBurst(centerX, centerY, 0xfef08a, 60);
-    this.spawnBurst(centerX, centerY, 0xf97316, 40);
+    this.detonateNukeCell(centerX, centerY, 1.6);
 
-    // Damages the whole screen hard, but no longer deletes every hull for free.
+    // Guaranteed purge. Normal hulls and turrets die whatever their health is.
     this.enemies.getActiveItems().forEach((enemy) =>
-      this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.75) + 120)
+      this.damageEnemy(enemy, Math.max(enemy.maxHp, 1) * 8 + 5000)
     );
     this.turrets.getActiveItems().forEach((turret) =>
-      this.damageTurret(turret, Math.round(turret.maxHp * 0.7) + 90)
+      this.damageTurret(turret, Math.max(turret.maxHp, 1) * 8 + 5000)
     );
     this.enemyBullets.forEachActive((b) => b.deactivate());
+
+    // Bosses lose a large slice, but a button never ends a boss fight alone.
     for (const rt of this.bossRuntimes) {
       const boss = rt.boss;
       if (!boss.active) continue;
-      const nukeDamage = Math.min(Math.max(1, boss.hp - 1), Math.round(boss.maxHp * 0.3));
-      boss.hp = Math.max(1, boss.hp - nukeDamage);
+      const safe = Math.min(
+        Math.max(0, boss.hp + boss.shield - 1),
+        Math.round(boss.maxHp * 0.2)
+      );
+      if (safe > 0) boss.applyDamage(safe);
       boss.flashHit();
       this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xfef08a, 30);
     }
+
+    // Five seconds of chained detonations across the whole arena.
+    this.nukeChainMs = 5000;
+    this.nukeChainTickMs = 0;
 
     // 30 seconds of radioactive fallout. It never damages the player.
     const zonePoints = [
@@ -2625,10 +2712,70 @@ export class GameScene extends Phaser.Scene {
     this.falloutTimeMs = 18000;
     this.showChallengeBanner(
       'NUKE DEPLOYED',
-      'Heavy damage across the arena. Fallout active for 18s.',
+      'Chain detonations for 5s. Every normal hull is gone. Fallout for 18s.',
       3800,
       '#facc15'
     );
+  }
+
+  /** Chained detonations for the 5 second NUKE window. */
+  private updateNukeChain(dtMs: number): void {
+    if (this.nukeChainMs <= 0) return;
+    this.nukeChainMs = Math.max(0, this.nukeChainMs - dtMs);
+    this.nukeChainTickMs -= dtMs;
+    if (this.nukeChainTickMs > 0) return;
+    this.nukeChainTickMs = 170;
+
+    const x = Phaser.Math.Between(26, Math.max(32, this.scale.width - 26));
+    const y = Phaser.Math.Between(70, Math.max(80, this.scale.height - 80));
+    this.detonateNukeCell(x, y, 1);
+
+    // Late spawns and stragglers die the moment the chain touches them.
+    this.enemies.getActiveItems().forEach((enemy) =>
+      this.damageEnemy(enemy, Math.max(enemy.maxHp, 1) * 8 + 5000)
+    );
+    this.turrets.getActiveItems().forEach((turret) =>
+      this.damageTurret(turret, Math.max(turret.maxHp, 1) * 8 + 5000)
+    );
+    this.enemyBullets.forEachActive((b) => b.deactivate());
+
+    // Bosses take a chip of their maximum hull per detonation.
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      const safe = Math.min(
+        Math.max(0, boss.hp + boss.shield - 1),
+        Math.round(boss.maxHp * 0.005)
+      );
+      if (safe > 0) boss.applyDamage(safe);
+      boss.flashHit();
+    }
+
+    const state = saveManager.getState();
+    if (state.settings.shakeLevel !== 'off') {
+      this.cameras.main.shake(200, state.settings.shakeLevel === 'low' ? 0.006 : 0.016);
+    }
+  }
+
+  /** One chained fireball: flash, ring, sparks and a boom. */
+  private detonateNukeCell(x: number, y: number, scale: number): void {
+    const blast = this.add
+      .circle(x, y, 40 * scale, 0xfef9c3, 0.7)
+      .setStrokeStyle(5, 0xffffff, 1)
+      .setDepth(14)
+      .setScale(0.4);
+    this.tweens.add({
+      targets: blast,
+      scale: 8 * scale,
+      alpha: 0,
+      duration: 480,
+      ease: 'Cubic.easeOut',
+      onComplete: () => blast.destroy()
+    });
+    this.triggerShockwave(x, y, 0xfacc15);
+    this.spawnBurst(x, y, 0xfef08a, 16);
+    this.spawnBurst(x, y, 0xf97316, 12);
+    soundEngine.playExplosion(false);
   }
 
   private updateFallout(dtMs: number): void {
@@ -3164,6 +3311,9 @@ export class GameScene extends Phaser.Scene {
           if (dist <= bullet.radius + turret.radius) {
             bullet.hitTargets.add(turret);
             this.damageTurret(turret, Math.round(bullet.damage * this.bulletBusterMult));
+            if (this.abilities.isActive('fireBreath')) {
+              this.spawnBurst(turret.sprite.x, turret.sprite.y, 0xfb923c, 3);
+            }
             if (bullet.explosiveRadius > 0) {
               this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
             }
@@ -3194,6 +3344,7 @@ export class GameScene extends Phaser.Scene {
           if (dist <= bullet.radius + enemy.radius) {
             bullet.hitTargets.add(enemy);
             this.damageEnemy(enemy, bullet.damage);
+            if (this.abilities.isActive('fireBreath')) this.applyBurn(enemy, bullet.damage);
             if (bullet.explosiveRadius > 0) {
               this.explodePlayerBullet(bullet, enemy.sprite.x, enemy.sprite.y);
             }
@@ -3212,6 +3363,7 @@ export class GameScene extends Phaser.Scene {
           const dist = Math.hypot(bullet.sprite.x - boss.sprite.x, bullet.sprite.y - boss.sprite.y);
           if (dist <= bullet.radius + boss.radius) {
             this.damageBoss(bullet.damage, boss);
+            if (boss.active && this.abilities.isActive('fireBreath')) this.applyBossBurn(boss, bullet.damage);
             if (bullet.explosiveRadius > 0) {
               this.explodePlayerBullet(bullet, bullet.sprite.x, bullet.sprite.y);
             }
@@ -3875,9 +4027,17 @@ export class GameScene extends Phaser.Scene {
       const bossKey = `${this.boss.displayName}|${this.boss.phase}`;
       if (bossKey !== this.lastHudBossKey) {
         this.lastHudBossKey = bossKey;
-        const phaseTag = ` • PHASE ${ROMAN[this.boss.phase - 1] ?? this.boss.phase}/${ROMAN[this.boss.maxPhases - 1] ?? this.boss.maxPhases}`;
+        const phaseTag = `PHASE ${ROMAN[this.boss.phase - 1] ?? this.boss.phase}/${ROMAN[this.boss.maxPhases - 1] ?? this.boss.maxPhases}`;
         const phaseName = this.boss.phaseTitle;
-        els.bossTitle.textContent = `${this.boss.displayName} — ${phaseName}${phaseTag}`;
+        // Two clean parts: the name may wrap, the phase label never breaks.
+        els.bossTitle.textContent = '';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'boss-hud-name';
+        nameSpan.textContent = `${this.boss.displayName} — ${phaseName}`;
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'boss-hud-phase';
+        tagSpan.textContent = phaseTag;
+        els.bossTitle.append(nameSpan, tagSpan);
         els.bossBox.hidden = false;
       }
       if (els.bossExtra) {
@@ -4367,6 +4527,9 @@ export class GameScene extends Phaser.Scene {
     this.challengeMarkers = null;
     this.nukeFlashEl?.remove();
     this.nukeFlashEl = null;
+    this.nukeChainMs = 0;
+    this.nukeChainTickMs = 0;
+    this.bossBurns.clear();
     for (const d of this.droneSprites) d.destroy();
     this.droneSprites = [];
     this.playerBullets?.releaseAll();
@@ -4482,13 +4645,15 @@ export class GameScene extends Phaser.Scene {
     const cfg = getBossForWave(10); // placeholder, replaced below
     const base = BOSSES.find((b) => b.id === def.bossId) ?? cfg;
     const isAncient = def.bossId === 'ancientOne';
+    // Campaign walls are long multi-phase fights: every phase is a full 15k+ hull.
     const boss = new Boss(this, this.scale.width * 0.5, base, saveManager.getState().settings.reducedFlashing, {
-      hpMult: isAncient ? 1 : 1.15,
-      shield: Math.round(base.baseHp * (isAncient ? 0.45 : 0.3)),
-      attackRateMult: isAncient ? 0.82 : 1,
-      bulletSpeedMult: def.index >= 3 ? 1.12 : 1,
+      phases: base.phases ?? 4,
+      hpMult: 1,
+      shield: Math.round(base.baseHp * 0.06),
+      attackRateMult: isAncient ? 0.86 : 0.95,
+      bulletSpeedMult: 1.1 + def.index * 0.04,
       slowAura: isAncient,
-      extraPatterns: def.index >= 3 ? ['cross', 'burst'] : ['fan']
+      extraPatterns: ['cross', 'burst', 'wall']
     });
     boss.onSpawnEscort = (x, y) => this.spawnSectorEscort(x, y, def.index);
     boss.onTeleport = (x, y) => {
@@ -4516,7 +4681,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
     soundEngine.setModeForGame(this.mode);
-    soundEngine.setMusicMode('boss');
+    // Campaign bosses use the loudest boss set: these fights run five phases.
+    soundEngine.setMusicMode('campaignBoss');
     soundEngine.playBossWarning();
     this.showChallengeBanner(
       `SECTOR ${this.sector} BOSS • ${base.name}`,

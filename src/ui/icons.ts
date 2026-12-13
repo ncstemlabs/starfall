@@ -26,6 +26,16 @@ export const UI_ICONS = {
   back: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 2v3h6v6H8v3L2 8z"/></svg>`
 };
 
+/** Large glyphs for the mode-select cards. */
+export const MODE_ICONS: Record<string, string> = {
+  classic: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#38bdf8" d="M7 1h2v3h2v2h2v4h-2v2H9v3H7v-3H5v-2H3V6h2V4h2z"/><rect x="7" y="4" width="2" height="5" fill="#e0f2fe"/></svg>`,
+  time: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M5 1h6v2h2v2h2v6h-2v2h-2v2H5v-2H3v-2H1V5h2V3h2z"/><path fill="#0b1224" d="M6 4h4v2h2v4h-2v2H6v-2H4V6h2z"/><rect x="7" y="5" width="2" height="4" fill="#fef9c3"/><rect x="6" y="7" width="4" height="2" fill="#fef9c3"/></svg>`,
+  boss: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#f43f5e" d="M2 3h3v2h2v2h2V5h2V3h3v4h-1v5h-1v2H7v-2H5v-1H4V7H2z"/><rect x="5" y="6" width="2" height="2" fill="#fee2e2"/><rect x="9" y="6" width="2" height="2" fill="#fee2e2"/><rect x="5" y="10" width="6" height="1" fill="#fecdd3"/></svg>`,
+  adventure: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#a78bfa" d="M8 1l2 3 4 1-2 3 1 4-5-2-5 2 1-4-2-3 4-1z"/><rect x="7" y="5" width="2" height="2" fill="#f8fafc"/><path fill="#e9d5ff" d="M7 8h2v5H7z"/></svg>`,
+  hardcore: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#fb7185" d="M8 1l2 3h4v5l-2 3-4 3-4-3-2-3V4h4z"/><path fill="#0b1224" d="M6 4h4v1H8v2h2v3H6v-1h2V7H6z"/><rect x="7" y="12" width="2" height="1" fill="#fecdd3"/></svg>`,
+  training: `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#22d3ee" d="M2 11h2v2H2zm3-3h2v5H5zm3-3h2v8H8zm3-2h2v10h-2z"/><rect x="1" y="13" width="14" height="2" fill="#a5f3fc"/></svg>`
+};
+
 export const POWERUP_ICONS: Record<PowerUpType, string> = {
   healthCell: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#4ade80" d="M6 2h4v4h4v4h-4v4H6v-4H2V6h4z"/><rect x="7" y="4" width="2" height="8" fill="#ffffff" opacity="0.65"/></svg>`,
   shieldCell: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#38bdf8" d="M3 2h10v6h-1v3h-2v2H8v2H6v-2H4v-2H3z"/><rect x="5" y="4" width="2" height="5" fill="#e0f2fe"/></svg>`,
@@ -55,5 +65,7 @@ export const ABILITY_ICONS: Record<AbilityId, string> = {
   piercingRounds: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="7" y="1" width="2" height="14" fill="#c084fc"/><rect x="7" y="4" width="2" height="2" fill="#ffffff"/><rect x="7" y="10" width="2" height="2" fill="#ffffff"/><rect x="3" y="6" width="3" height="4" fill="#7c3aed"/><rect x="10" y="6" width="3" height="4" fill="#7c3aed"/></svg>`,
   shieldSurge: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#38bdf8" d="M8 1l6 3v4c0 4-3 6-6 7-3-1-6-3-6-7V4z"/><path fill="#0b1224" d="M8 4l3 2v2c0 2-1.6 3.4-3 4-1.4-.6-3-2-3-4V6z"/><rect x="7" y="5" width="2" height="5" fill="#e0f2fe"/><rect x="5" y="7" width="6" height="2" fill="#e0f2fe"/></svg>`,
   afterburner: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#f59e0b" d="M8 1l3 5H8l3 4H8l3 5H5l3-5H5l3-4H5z"/><rect x="7" y="2" width="2" height="4" fill="#fef3c7"/></svg>`,
+  fireBreath: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fb923c" d="M8 1l2 3 2 1v3l2 2v3l-2 2H4l-2-2V9l2-2V4l2-1z"/><path fill="#fef08a" d="M8 6l1 2 1 1v3l-1 1H7l-1-1V9l1-1z"/><rect x="7" y="10" width="2" height="2" fill="#ffffff"/></svg>`,
+  rearGuard: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#f472b6" d="M6 1h4v3h3v8H3V4h3z"/><rect x="5" y="5" width="6" height="4" fill="#0b1224"/><rect x="7" y="6" width="2" height="2" fill="#fce7f3"/><rect x="7" y="11" width="2" height="4" fill="#f9a8d4"/><rect x="3" y="12" width="2" height="3" fill="#f9a8d4"/><rect x="11" y="12" width="2" height="3" fill="#f9a8d4"/></svg>`,
   nuke: `<svg class="px-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="#facc15" d="M7 1h2v2h2v2h2v2h2v2h-2v2h-2v2H9v2H7v-2H5v-2H3v-2H1V7h2V5h2V3h2z"/><circle cx="8" cy="8" r="3" fill="#7c2d12"/><circle cx="8" cy="8" r="1" fill="#fef3c7"/></svg>`
 };

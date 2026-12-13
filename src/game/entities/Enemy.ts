@@ -45,6 +45,10 @@ export class Enemy implements Poolable {
   public ownerToken = 0;
   /** How many times this hull left the arena and looped back. Never a kill. */
   public escapeCount = 0;
+  /** Fire Breath burn: time left and damage per tick. */
+  public burnRemainingMs = 0;
+  public burnTickMs = 0;
+  public burnDamage = 0;
 
   private readonly shieldRing: Phaser.GameObjects.Ellipse;
   private readonly barBg: Phaser.GameObjects.Rectangle;
@@ -113,6 +117,9 @@ export class Enemy implements Poolable {
     this.baseVx = Phaser.Math.Between(-55, 55);
     this.baseVy = this.speed;
     this.hitFlashMs = 0;
+    this.burnRemainingMs = 0;
+    this.burnTickMs = 0;
+    this.burnDamage = 0;
     this.slowFactor = 1;
     this.cruise = false;
     this.variant = config.variant ?? 1;

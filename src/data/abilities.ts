@@ -184,11 +184,33 @@ export const ABILITIES: AbilityConfig[] = [
     unlockWave: 10
   },
   {
+    id: 'fireBreath',
+    name: 'Fire Breath',
+    description: 'Sets every round on fire for 9s. Hulls hit by a burning round take damage for 5s.',
+    cost: 3600,
+    durationMs: 9000,
+    cooldownMs: 24000,
+    keyHint: 'P1',
+    accentColor: '#fb923c',
+    unlockWave: 8
+  },
+  {
+    id: 'rearGuard',
+    name: 'Aft Battery',
+    description: 'Links a rear turret to your hull. It fires behind you for 8s.',
+    cost: 3400,
+    durationMs: 8000,
+    cooldownMs: 22000,
+    keyHint: 'P4',
+    accentColor: '#f472b6',
+    unlockWave: 7
+  },
+  {
     id: 'nuke',
     name: 'NUKE',
-    description: 'Ultimate. Destroys all normal enemies, cripples bosses, and leaves 30s of radioactive fallout.',
-    cost: 9000,
-    durationMs: 2400,
+    description: 'Ultimate. Chain explosions for 5s. Kills every normal hull and batters bosses.',
+    cost: 90000,
+    durationMs: 5000,
     cooldownMs: 90000,
     keyHint: 'ULT',
     accentColor: '#facc15',

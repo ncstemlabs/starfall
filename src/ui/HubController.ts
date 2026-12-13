@@ -26,7 +26,7 @@ import {
   ShakeLevel,
   TrainingConfig
 } from '../types/game';
-import { ABILITY_ICONS, UI_ICONS } from './icons';
+import { ABILITY_ICONS, MODE_ICONS, UI_ICONS } from './icons';
 import { formatKeyLabel } from './keyLabels';
 import {
   FULLSCREEN_ICONS,
@@ -1642,20 +1642,29 @@ export class HubController {
   private renderModeSelect(): string {
     const cards = MODES.map((m) => {
       return `<button type="button" class="mode-card" data-mode-card="${m.id}" style="--mode-accent:${m.accent}">
-        <span class="mode-card-top">
-          <strong>${m.title}</strong>
-          ${this.modePips(m.difficulty)}
+        <span class="mode-card-icon">${MODE_ICONS[m.icon] ?? MODE_ICONS.classic}</span>
+        <span class="mode-card-body">
+          <span class="mode-card-top">
+            <strong>${m.title}</strong>
+            ${this.modePips(m.difficulty)}
+          </span>
+          <span class="mode-card-tag">${m.tagline} • ${m.difficultyLabel}</span>
+          <span class="mode-card-desc">${m.description}</span>
+          <span class="mode-card-foot">
+            <span class="mode-card-record">${this.modeRecordLine(m.id)}</span>
+            <span class="mode-card-cta">BRIEFING ►</span>
+          </span>
         </span>
-        <span class="mode-card-tag">${m.tagline}</span>
-        <span class="mode-card-desc">${m.description}</span>
-        <span class="mode-card-record">${this.modeRecordLine(m.id)}</span>
-        <span class="mode-card-cta">OPEN BRIEFING ►</span>
       </button>`;
     }).join('');
 
     return `
       <section class="mode-select">
-        <p class="mode-select-hint">Pick a mode to open its briefing. Nothing starts until you confirm.</p>
+        <header class="mode-hero">
+          <span class="mode-hero-tag">MODE TERMINAL • 9:16 ARCADE</span>
+          <h2>CHOOSE YOUR RUN</h2>
+          <p class="mode-select-hint">Pick a mode to open its briefing. Nothing starts until you confirm.</p>
+        </header>
         <div class="mode-grid">${cards}</div>
       </section>
     `;

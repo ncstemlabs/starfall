@@ -36,12 +36,13 @@ export function modeWaveRules(mode: GameMode, wave: number, sector: number): Wav
         scaleWave: global,
         bossEvery: 999, // the adventure boss is spawned explicitly
         suppressBossWave: true,
-        hpMult: sectorDef.hpMult,
-        speedMult: sectorDef.speedMult,
-        fireMult: sectorDef.fireMult,
-        fireMinScale: 0.3,
-        maxConcurrent: 20,
-        squadSize: sector >= 4 ? 3 : 0
+        // Campaign hulls are tougher than Classic at the same wave and fire more.
+        hpMult: sectorDef.hpMult * 1.35,
+        speedMult: sectorDef.speedMult * 1.08,
+        fireMult: sectorDef.fireMult * 0.85,
+        fireMinScale: 0.28,
+        maxConcurrent: 22,
+        squadSize: sector >= 3 ? 3 : 0
       };
     }
     case 'timeAttack':

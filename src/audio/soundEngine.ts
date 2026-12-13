@@ -1,6 +1,13 @@
 import { GameSettings } from '../types/game';
 
-export type MusicMode = 'none' | 'hub' | 'combat' | 'boss' | 'hardcore' | 'hardcoreBoss';
+export type MusicMode =
+  | 'none'
+  | 'hub'
+  | 'combat'
+  | 'boss'
+  | 'campaignBoss'
+  | 'hardcore'
+  | 'hardcoreBoss';
 
 /** The mode the player is currently in. Hardcore always gets intense tracks. */
 export type GameModeId =
@@ -579,6 +586,8 @@ class SoundEngine {
   private tracksForMode(mode: MusicMode): MusicTrackDef[] {
     if (mode === 'hub') return HUB_TRACKS;
     if (mode === 'boss') return this.isHardcore ? HARDCORE_BOSS_TRACKS : BOSS_TRACKS;
+    // Campaign walls get the loudest boss set: they are the longest fights.
+    if (mode === 'campaignBoss') return HARDCORE_BOSS_TRACKS;
     if (mode === 'hardcoreBoss') return HARDCORE_BOSS_TRACKS;
     if (mode === 'hardcore') return HARDCORE_TRACKS;
     if (mode === 'combat') return this.isHardcore ? HARDCORE_TRACKS : REGULAR_TRACKS;
@@ -609,7 +618,7 @@ class SoundEngine {
       this.applyMusicLevel();
       return;
     }
-    const boss = mode === 'boss' || mode === 'hardcoreBoss';
+    const boss = mode === 'boss' || mode === 'hardcoreBoss' || mode === 'campaignBoss';
     const next = this.pickTrack(list, current?.name);
     this.crossfadeTo(next, boss ? 1.2 : 0.9);
     if (boss) this.playBossIntro();

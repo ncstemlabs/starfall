@@ -7,6 +7,8 @@ interface StaticStar {
   rect: Phaser.GameObjects.Rectangle;
   normX: number;
   normY: number;
+  /** Downward drift in px per second. Slow, so stars still read as background. */
+  speed: number;
 }
 
 interface CelestialBody {
@@ -146,7 +148,8 @@ export class BackgroundRenderer {
       .setAlpha(0.42)
       .setDepth(-27);
 
-    // Crisp STATIC deep-space stars (no blinking, no moving — never confused with enemy bullets)
+    // Slow deep-space star drift. The stars never blink and stay dim, so a
+    // moving star can not be mistaken for an enemy bullet.
     const starColors = [0xcbd5e1, 0x94a3b8, 0xbae6fd, 0xd8b4fe];
     for (let i = 0; i < 68; i++) {
       const normX = Math.random();
@@ -154,10 +157,11 @@ export class BackgroundRenderer {
       const size = i % 4 === 0 ? 2 : 1;
       const alpha = i % 4 === 0 ? 0.38 : 0.24;
       const color = starColors[i % starColors.length];
+      const speed = 7 + Math.random() * 15;
       const rect = scene.add
         .rectangle(Math.round(normX * width), Math.round(normY * height), size, size, color, alpha)
         .setDepth(-29);
-      this.staticStars.push({ rect, normX, normY });
+      this.staticStars.push({ rect, normX, normY, speed });
     }
 
     // Two distinct slowly-rotating planets with different looks, speeds, and behaviors
@@ -328,6 +332,18 @@ export class BackgroundRenderer {
           candidates[Phaser.Math.Between(0, Math.max(0, candidates.length - 1))] ?? 'gas';
         this.assignPlanetKind(p, nextKind);
       }
+    }
+
+    // 1b. The map itself drifts: every star slides down and wraps at the top.
+    for (let i = 0; i < this.staticStars.length; i++) {
+      const s = this.staticStars[i];
+      s.rect.y += s.speed * mult * dtSec;
+      if (s.rect.y > this.height + 2) {
+        s.rect.y = -2;
+        s.normX = Math.random();
+        s.rect.x = Math.round(s.normX * this.width);
+      }
+      s.normY = s.rect.y / this.height;
     }
 
     // 2. Distant flying & vanishing shooting meteors
