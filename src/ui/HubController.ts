@@ -1648,7 +1648,7 @@ export class HubController {
             <strong>${m.title}</strong>
             ${this.modePips(m.difficulty)}
           </span>
-          <span class="mode-card-tag">${m.tagline} • ${m.difficultyLabel}</span>
+          <span class="mode-card-tag">${m.tagline}${m.difficultyLabel && m.difficultyLabel !== m.tagline ? ` • ${m.difficultyLabel}` : ''}</span>
           <span class="mode-card-desc">${m.description}</span>
           <span class="mode-card-foot">
             <span class="mode-card-record">${this.modeRecordLine(m.id)}</span>
