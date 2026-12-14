@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { soundEngine } from '../../audio/soundEngine';
 import { BALANCE, calculateReviveCost } from '../../config/balance';
 import { evaluateAchievements } from '../../data/achievements';
-import { getAbilityConfig } from '../../data/abilities';
+import { getAbilityConfig, getAbilityLevelStats } from '../../data/abilities';
 import { getBossForWave } from '../../data/bosses';
 import { getCosmeticById } from '../../data/cosmetics';
 import { getBulletTint } from '../../data/bulletTints';
@@ -13,6 +13,7 @@ import { getTrailById } from '../../data/trails';
 import { getUpgradeConfig } from '../../data/upgrades';
 import { saveManager } from '../../storage/saveManager';
 import {
+  AbilityId,
   ActivePowerUpState,
   BossConfig,
   ChallengeKind,
@@ -45,6 +46,12 @@ import {
 } from './modeConstants';
 import { ENEMIES } from '../../data/enemies';
 import { ABILITY_ICONS, POWERUP_ICONS, UI_ICONS } from '../../ui/icons';
+import {
+  FULLSCREEN_ICONS,
+  isFullscreen,
+  subscribeFullscreen,
+  toggleFullscreen
+} from '../../ui/fullscreen';
 import { BOSS_ABILITY_NAMES, BossAbilityId, ROMAN } from '../../data/bossKits';
 import { formatKeyLabel } from '../../ui/keyLabels';
 import { getShipCosmeticTextureKey } from '../art/pixelTextures';
@@ -273,6 +280,15 @@ export class GameScene extends Phaser.Scene {
   private droneSprites: Phaser.GameObjects.Sprite[] = [];
   private droneAngle = 0;
   private droneFireMs = 0;
+
+  // Warding Charms (charms ability): spinning contact damage.
+  private charmSprites: Phaser.GameObjects.Sprite[] = [];
+  private charmAngle = 0;
+  private charmTickMs = 0;
+
+  /** Power level per equipped ability, copied from the save at run start. */
+  private abilityLevels: Partial<Record<AbilityId, number>> = {};
+  private fullscreenUnsub: (() => void) | null = null;
 
   // Continuous player Solar Lance laser beam
   private playerLaserGfx: Phaser.GameObjects.Graphics | null = null;
@@ -580,7 +596,7 @@ export class GameScene extends Phaser.Scene {
     this.player.sprite.setTexture(shipTexKey);
     this.player.sprite.clearTint();
     this.player.setThrusterColor(trail.color);
-    this.player.setThrusterScale(trail.size);
+    this.player.setThrusterStyle(trail.size, trail.length);
 
     this.playerLaserGfx = this.add.graphics().setDepth(11);
     this.playerLaserTickMs = 0;
@@ -592,12 +608,17 @@ export class GameScene extends Phaser.Scene {
       .setVisible(false);
     this.shockwaveTimerMs = 0;
 
-    this.droneSprites = [
-      this.add.sprite(-100, -100, 'orbital_drone').setDepth(11).setVisible(false),
+    this.droneSprites = Array.from({ length: 4 }, () =>
       this.add.sprite(-100, -100, 'orbital_drone').setDepth(11).setVisible(false)
-    ];
+    );
     this.droneAngle = 0;
     this.droneFireMs = 0;
+
+    this.charmSprites = Array.from({ length: 5 }, () =>
+      this.add.sprite(-100, -100, 'charm_orb').setDepth(12).setVisible(false)
+    );
+    this.charmAngle = 0;
+    this.charmTickMs = 0;
 
     this.playerBullets = new ObjectPool<Projectile>(
       () => new Projectile(this),
@@ -645,10 +666,12 @@ export class GameScene extends Phaser.Scene {
       ? this.incomingTraining.abilities
       : state.equippedAbilities;
     if (this.mode === 'adventure') this.initHazards();
+    this.abilityLevels = { ...state.abilityLevels };
     this.abilities = new AbilityController(
       runEquipped.slice(0, Math.max(1, shipCfg.abilitySlots)),
       cooldownScale,
-      durationScale
+      durationScale,
+      this.abilityLevels
     );
     this.waveMgr = new WaveManager();
     if (isTraining) {
@@ -730,6 +753,10 @@ export class GameScene extends Phaser.Scene {
     // Track bound keys directly so custom bindings work with any key code.
     this.keydownGuard = (e: KeyboardEvent) => {
       soundEngine.unlock();
+      // F toggles fullscreen in every mode and on every device.
+      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        void toggleFullscreen();
+      }
       this.pressedKeys.add(e.code);
       this.justPressedKeys.add(e.code);
       const isBound = Object.values(this.bindings).includes(e.code);
@@ -1209,8 +1236,11 @@ export class GameScene extends Phaser.Scene {
     this.lastPlayerX = this.player.sprite.x;
     this.lastPlayerY = this.player.sprite.y;
     const chronoActive = this.abilities.isActive('chronoField');
+    const chronoSlow = chronoActive
+      ? Math.max(0.15, 0.4 / this.abilityStats('chronoField').powerMult)
+      : 0;
     const timeSlowActive = this.hasActivePowerUp('timeSlow');
-    const enemyTimeScale = chronoActive ? 0.4 : timeSlowActive ? 0.55 : 1.0;
+    const enemyTimeScale = chronoActive ? chronoSlow : timeSlowActive ? 0.55 : 1.0;
 
     this.bg.update(
       dtSec,
@@ -1298,6 +1328,7 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayerWeapons(dtMs, state.settings.autoFire);
     this.updatePlayerLaserBeam(dtMs);
     this.updateOrbitalDrones(dtMs);
+    this.updateCharms(dtMs);
     this.updateMines(dtMs);
 
     // Wave spawning & transition, or free-play spawning in training.
@@ -1583,10 +1614,11 @@ export class GameScene extends Phaser.Scene {
 
     this.playerLaserTickMs -= dtMs;
     if (this.playerLaserTickMs > 0) return;
-    this.playerLaserTickMs = 130;
+    const laserStats = this.abilityStats('laserCannon');
+    this.playerLaserTickMs = Math.max(60, 130 / laserStats.rateMult);
 
-    const beamDmg = Math.round(this.player.baseDamage * 1.15);
-    const beamHalfWidth = 20;
+    const beamDmg = Math.round(this.player.baseDamage * 1.15 * laserStats.damageMult);
+    const beamHalfWidth = 20 * laserStats.radiusMult;
 
     this.enemies.forEachActive((e) => {
       if (e.sprite.y < py && Math.abs(e.sprite.x - px) <= beamHalfWidth + e.radius) {
@@ -1607,6 +1639,11 @@ export class GameScene extends Phaser.Scene {
 
   }
 
+  /** Level multipliers for one ability. A missing level counts as a fresh unlock. */
+  private abilityStats(id: AbilityId) {
+    return getAbilityLevelStats(id, this.abilityLevels[id] ?? 1);
+  }
+
   private updateOrbitalDrones(dtMs: number): void {
     const active = this.abilities.isActive('plasmaOrbital');
     if (!active) {
@@ -1616,20 +1653,31 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    const stats = this.abilityStats('plasmaOrbital');
+    const count = Math.min(this.droneSprites.length, 1 + stats.countAdd);
+    const orbitRadius = 48 * stats.radiusMult;
     this.droneAngle += (dtMs / 1000) * 3.8;
     const px = this.player.sprite.x;
     const py = this.player.sprite.y;
 
     for (let i = 0; i < this.droneSprites.length; i++) {
-      const angle = this.droneAngle + i * Math.PI;
-      const dx = px + Math.cos(angle) * 44;
-      const dy = py + Math.sin(angle) * 28;
-      this.droneSprites[i].setPosition(dx, dy).setVisible(true);
+      const drone = this.droneSprites[i];
+      if (i >= count) {
+        drone.setVisible(false);
+        continue;
+      }
+      const angle = this.droneAngle + (i * Math.PI * 2) / count;
+      const dx = px + Math.cos(angle) * orbitRadius;
+      const dy = py + Math.sin(angle) * orbitRadius * 0.68;
+      // The final drone is the laser platform once level 6 is owned.
+      const laserDrone = stats.laser && i === count - 1;
+      drone.setTint(laserDrone ? 0xf472b6 : 0xffffff);
+      drone.setPosition(dx, dy).setVisible(true);
     }
 
     this.droneFireMs -= dtMs;
     if (this.droneFireMs > 0) return;
-    this.droneFireMs = 310;
+    this.droneFireMs = Math.max(70, 310 / stats.rateMult);
 
     // Pick nearest threat (enemy, turret, or boss)
     let targetX = px;
@@ -1667,21 +1715,118 @@ export class GameScene extends Phaser.Scene {
       targetY = this.boss.sprite.y;
     }
 
-    const dmg = Math.max(10, Math.round(this.player.baseDamage * 0.85));
-    for (const d of this.droneSprites) {
+    const baseDmg = Math.max(10, Math.round(this.player.baseDamage * 0.85 * stats.damageMult));
+    for (let i = 0; i < count; i++) {
+      const d = this.droneSprites[i];
+      const laserDrone = stats.laser && i === count - 1;
+      const isCrit = !laserDrone && stats.critChance > 0 && Math.random() < stats.critChance;
+      const dmg = isCrit ? Math.round(baseDmg * this.critMultiplier) : baseDmg;
       const vx = targetX - d.x;
       const vy = targetY - d.y;
       const len = Math.hypot(vx, vy) || 1;
       this.playerBullets.acquire(
         d.x,
         d.y - 6,
-        (vx / len) * 560,
-        (vy / len) * 560,
+        (vx / len) * (laserDrone ? 720 : 560),
+        (vy / len) * (laserDrone ? 720 : 560),
         dmg,
         true,
-        'proj_player',
-        0xc084fc
+        laserDrone ? 'proj_laser' : 'proj_player',
+        laserDrone ? undefined : isCrit ? 0xfef08a : 0xc084fc
       );
+    }
+  }
+
+  /**
+   * Warding Charms: spinning contact damage around the hull.
+   * Base is two charms. Levels add charms, orbit size, damage and shot warding.
+   */
+  private updateCharms(dtMs: number): void {
+    const active = this.abilities.isActive('charms');
+    if (!active) {
+      for (const charm of this.charmSprites) {
+        if (charm.visible) charm.setVisible(false);
+      }
+      return;
+    }
+
+    const stats = this.abilityStats('charms');
+    const count = Math.min(this.charmSprites.length, 2 + stats.countAdd);
+    const orbit = 66 * stats.radiusMult;
+    const px = this.player.sprite.x;
+    const py = this.player.sprite.y;
+    this.charmAngle += (dtMs / 1000) * (2.4 + (stats.level - 1) * 0.12);
+
+    for (let i = 0; i < this.charmSprites.length; i++) {
+      const charm = this.charmSprites[i];
+      if (i >= count) {
+        charm.setVisible(false);
+        continue;
+      }
+      const angle = this.charmAngle + (i * Math.PI * 2) / count;
+      charm.setPosition(px + Math.cos(angle) * orbit, py + Math.sin(angle) * orbit * 0.62);
+      charm.setRotation(this.charmAngle + i);
+      charm.setVisible(true);
+    }
+
+    this.charmTickMs -= dtMs;
+    if (this.charmTickMs > 0) return;
+    this.charmTickMs = 190;
+
+    const dmg = Math.max(5, Math.round(this.player.baseDamage * 0.34 * stats.damageMult));
+    const hit = new Set<Enemy>();
+    this.enemies.forEachActive((enemy) => {
+      if (!enemy.active) return;
+      for (let i = 0; i < count; i++) {
+        const charm = this.charmSprites[i];
+        if (Math.hypot(charm.x - enemy.sprite.x, charm.y - enemy.sprite.y) <= 20 + enemy.radius) {
+          hit.add(enemy);
+          break;
+        }
+      }
+    });
+    hit.forEach((enemy) => {
+      const isCrit = stats.critChance > 0 && Math.random() < stats.critChance;
+      this.damageEnemy(enemy, isCrit ? Math.round(dmg * this.critMultiplier) : dmg);
+      this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0xf472b6, 3);
+    });
+
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      for (let i = 0; i < count; i++) {
+        const charm = this.charmSprites[i];
+        if (Math.hypot(charm.x - boss.sprite.x, charm.y - boss.sprite.y) <= 22 + boss.radius) {
+          this.damageBoss(dmg, boss);
+          break;
+        }
+      }
+    }
+
+    this.turrets.forEachActive((turret) => {
+      if (!turret.active) return;
+      for (let i = 0; i < count; i++) {
+        const charm = this.charmSprites[i];
+        if (Math.hypot(charm.x - turret.sprite.x, charm.y - turret.sprite.y) <= 20 + turret.radius) {
+          this.damageTurret(turret, Math.round(dmg * 0.7 * this.bulletBusterMult));
+          break;
+        }
+      }
+    });
+
+    // Warding Orbit (level 5) destroys enemy shots that touch a charm.
+    if (stats.level >= 5) {
+      this.enemyBullets.forEachActive((b) => {
+        if (!b.active) return;
+        for (let i = 0; i < count; i++) {
+          const charm = this.charmSprites[i];
+          if (Math.hypot(charm.x - b.sprite.x, charm.y - b.sprite.y) <= 20) {
+            b.deactivate();
+            this.spawnBurst(b.sprite.x, b.sprite.y, 0xf472b6, 2);
+            break;
+          }
+        }
+      });
     }
   }
 
@@ -1695,8 +1840,12 @@ export class GameScene extends Phaser.Scene {
     if (this.isActionDown('down') || this.cursors?.down.isDown || this.keys?.S.isDown) dy += 1;
 
     const speedMult =
-      (this.abilities.isActive('overdrive') ? 1.35 : 1) *
-      (this.abilities.isActive('afterburner') ? 1.45 : 1);
+      (this.abilities.isActive('overdrive')
+        ? 1 + 0.35 * this.abilityStats('overdrive').powerMult
+        : 1) *
+      (this.abilities.isActive('afterburner')
+        ? 1 + 0.45 * this.abilityStats('afterburner').powerMult
+        : 1);
     const speed = this.player.moveSpeed * speedMult * this.player.slowFactor;
 
     if (dx !== 0 || dy !== 0) {
@@ -1743,19 +1892,32 @@ export class GameScene extends Phaser.Scene {
         : state.selectedProjectileId;
     const projCfg = getProjectileById(projId);
 
+    const overdrivePower = this.abilities.isActive('overdrive')
+      ? this.abilityStats('overdrive').powerMult
+      : 0;
     const rapidMult =
       (this.hasActivePowerUp('rapidFire') ? 1.65 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.4 : 1) *
-      (this.abilities.isActive('overdrive') ? 1.35 : 1);
+      (overdrivePower > 0 ? 1 + 0.35 * overdrivePower : 1);
 
+    const laserPower = this.abilities.isActive('laserCannon')
+      ? this.abilityStats('laserCannon')
+      : null;
     const dmgMult =
       (this.hasActivePowerUp('damageBoost') ? 1.55 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.5 : 1) *
-      (this.abilities.isActive('laserCannon') ? 1.55 : 1);
+      (laserPower ? 1.55 * laserPower.damageMult : 1);
 
     const isCrit = this.critChance > 0 && Math.random() < this.critChance;
+    const piercingDamage = this.abilities.isActive('piercingRounds')
+      ? this.abilityStats('piercingRounds').damageMult
+      : 1;
     const baseDmg = Math.round(
-      this.player.baseDamage * projCfg.damageMult * dmgMult * (isCrit ? this.critMultiplier : 1)
+      this.player.baseDamage *
+        projCfg.damageMult *
+        dmgMult *
+        piercingDamage *
+        (isCrit ? this.critMultiplier : 1)
     );
     const interval = Math.max(
       55,
@@ -1784,8 +1946,14 @@ export class GameScene extends Phaser.Scene {
     const splashMult = laserActive ? 0 : projCfg.splashMult;
 
     if (spreadActive) {
-      const angles = [-0.34, -0.17, 0, 0.17, 0.34];
-      const spreadDmg = Math.max(1, Math.round(baseDmg * 0.7));
+      const spreadStats = this.abilityStats('tripleSpread');
+      const spreadCount = 5 + spreadStats.countAdd;
+      const spreadSpan = 0.68;
+      const angles = Array.from(
+        { length: spreadCount },
+        (_, i) => -spreadSpan / 2 + (spreadSpan * i) / Math.max(1, spreadCount - 1)
+      );
+      const spreadDmg = Math.max(1, Math.round(baseDmg * 0.7 * spreadStats.damageMult));
       for (const a of angles) {
         const vx = Math.sin(a) * speed;
         const vy = -Math.cos(a) * speed;
@@ -1800,18 +1968,50 @@ export class GameScene extends Phaser.Scene {
         this.playerBullets.acquire(px, py, vx, vy, scatterDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
       }
     } else if (this.abilities.isActive('doubleShot') || this.hasActivePowerUp('overcharge')) {
-      this.playerBullets.acquire(px - 11, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
-      this.playerBullets.acquire(px + 11, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      const splitStats = this.abilities.isActive('doubleShot')
+        ? this.abilityStats('doubleShot')
+        : null;
+      const streams = splitStats ? 2 + splitStats.countAdd : 2;
+      for (let i = 0; i < streams; i++) {
+        const offset = (i - (streams - 1) / 2) * 12;
+        const splitCrit =
+          splitStats && splitStats.critChance > 0 && Math.random() < splitStats.critChance;
+        const splitDmg = splitStats
+          ? Math.round(baseDmg * splitStats.damageMult * (splitCrit ? this.critMultiplier : 1))
+          : baseDmg;
+        this.playerBullets.acquire(
+          px + offset,
+          py,
+          0,
+          -speed,
+          splitDmg,
+          true,
+          projTex,
+          splitCrit ? 0xfef08a : finalTint,
+          false,
+          undefined,
+          undefined,
+          1,
+          piercing,
+          scale,
+          explosiveRadius,
+          splashMult
+        );
+      }
     } else {
       this.playerBullets.acquire(px, py, 0, -speed, baseDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
     }
 
     // Aft Battery: the same volley also leaves the hull backwards.
     if (rearActive) {
-      const rearDmg = Math.max(1, Math.round(baseDmg * 0.85));
+      const rearStats = this.abilityStats('rearGuard');
+      const barrels = 2 + rearStats.countAdd;
+      const rearDmg = Math.max(1, Math.round(baseDmg * 0.85 * rearStats.damageMult));
       const rearSpeed = speed * 0.92;
-      this.playerBullets.acquire(px - 10, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
-      this.playerBullets.acquire(px + 10, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      for (let i = 0; i < barrels; i++) {
+        const offset = (i - (barrels - 1) / 2) * 18;
+        this.playerBullets.acquire(px + offset, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+      }
     }
 
     this.player.triggerMuzzleFlash();
@@ -1820,14 +2020,15 @@ export class GameScene extends Phaser.Scene {
 
   /** Fire Breath: a burning round lights the hull for 5 seconds. */
   private applyBurn(enemy: Enemy, hitDamage: number): void {
+    const burnPower = this.abilityStats('fireBreath').powerMult;
     enemy.burnRemainingMs = 5000;
     enemy.burnTickMs = 400;
-    enemy.burnDamage = Math.max(2, Math.round(hitDamage * 0.07));
+    enemy.burnDamage = Math.max(2, Math.round(hitDamage * 0.07 * burnPower));
   }
 
   private applyBossBurn(boss: Boss, hitDamage: number): void {
     const entry = this.bossBurns.get(boss);
-    const damage = Math.max(4, Math.round(hitDamage * 0.07));
+    const damage = Math.max(4, Math.round(hitDamage * 0.07 * this.abilityStats('fireBreath').powerMult));
     if (entry) {
       entry.remainingMs = 5000;
       entry.damage = Math.max(entry.damage, damage);
@@ -1889,40 +2090,50 @@ export class GameScene extends Phaser.Scene {
     const py = this.player.sprite.y;
 
     if (activated === 'empBlast') {
+      const stats = this.abilityStats('empBlast');
+      const radius = 280 * stats.radiusMult;
       this.enemyBullets.forEachActive((b) => {
-        if (Math.hypot(b.sprite.x - px, b.sprite.y - py) < 330) {
+        if (Math.hypot(b.sprite.x - px, b.sprite.y - py) < radius + 50) {
           b.deactivate();
         }
       });
       this.enemies.forEachActive((e) => {
         const dist = Math.hypot(e.sprite.x - px, e.sprite.y - py);
-        if (dist < 280) {
-          this.damageEnemy(e, 75);
+        if (dist < radius) {
+          this.damageEnemy(e, Math.round(75 * stats.damageMult));
         }
       });
       this.turrets.forEachActive((t) => {
         const dist = Math.hypot(t.sprite.x - px, t.sprite.y - py);
-        if (dist < 320) {
-          this.damageTurret(t, 85);
+        if (dist < radius + 40) {
+          this.damageTurret(t, Math.round(85 * stats.damageMult));
         }
       });
       for (const rt of this.bossRuntimes) {
-        if (rt.boss.active) this.damageBoss(140, rt.boss);
+        if (rt.boss.active) this.damageBoss(Math.round(140 * stats.damageMult), rt.boss);
       }
       this.triggerShockwave(px, py, 0xa855f7);
       this.spawnBurst(px, py, 0xa855f7, 24);
     } else if (activated === 'nanoRepair') {
+      const stats = this.abilityStats('nanoRepair');
       this.player.hp = Math.min(
         this.player.maxHp,
-        this.player.hp + Math.round(this.player.maxHp * 0.3)
+        this.player.hp + Math.round(this.player.maxHp * 0.3 * stats.powerMult)
       );
       this.player.shield = Math.min(
         this.player.maxShield,
-        this.player.shield + Math.round(this.player.maxShield * 0.35)
+        this.player.shield + Math.round(this.player.maxShield * 0.35 * stats.powerMult)
       );
+      // Level 7 rebuild also clears nearby enemy fire.
+      if (stats.level >= 7) {
+        this.enemyBullets.forEachActive((b) => {
+          if (Math.hypot(b.sprite.x - px, b.sprite.y - py) < 180) b.deactivate();
+        });
+      }
       this.triggerShockwave(px, py, 0x4ade80);
       this.spawnBurst(px, py, 0x4ade80, 18);
     } else if (activated === 'bulletEater') {
+      const stats = this.abilityStats('bulletEater');
       let absorbed = 0;
       this.enemyBullets.forEachActive((b) => {
         this.spawnBurst(b.sprite.x, b.sprite.y, 0x2dd4bf, 3);
@@ -1930,14 +2141,18 @@ export class GameScene extends Phaser.Scene {
         absorbed++;
       });
       if (absorbed > 0) {
-        this.player.shield = Math.min(this.player.maxShield, this.player.shield + absorbed * 3);
-        this.grantCoins(absorbed);
+        this.player.shield = Math.min(
+          this.player.maxShield,
+          this.player.shield + Math.round(absorbed * 3 * stats.powerMult)
+        );
+        this.grantCoins(Math.max(1, Math.round(absorbed * stats.powerMult)));
       }
       this.triggerShockwave(px, py, 0x2dd4bf);
     } else if (activated === 'chronoField') {
       this.triggerShockwave(px, py, 0x60a5fa);
     } else if (activated === 'starfallRain') {
-      const count = 8;
+      const stats = this.abilityStats('starfallRain');
+      const count = 8 + stats.countAdd;
       for (let i = 0; i < count; i++) {
         const x = 24 + ((this.scale.width - 48) * i) / (count - 1);
         this.playerBullets.acquire(
@@ -1945,7 +2160,7 @@ export class GameScene extends Phaser.Scene {
           this.scale.height - 20,
           Phaser.Math.Between(-24, 24),
           -620,
-          Math.round(this.player.baseDamage * 1.9),
+          Math.round(this.player.baseDamage * 1.9 * stats.damageMult),
           true,
           'proj_starfall',
           undefined,
@@ -1958,16 +2173,18 @@ export class GameScene extends Phaser.Scene {
       }
       this.triggerShockwave(px, py, 0xfacc15);
     } else if (activated === 'missileBarrage') {
+      const stats = this.abilityStats('missileBarrage');
       const targets: { x: number; y: number }[] = [];
       this.enemies.forEachActive((e) => targets.push({ x: e.sprite.x, y: e.sprite.y }));
       this.turrets.forEachActive((t) => targets.push({ x: t.sprite.x, y: t.sprite.y }));
-      const missileDmg = Math.max(30, Math.round(this.player.baseDamage * 2.4));
-      for (let i = 0; i < 8; i++) {
+      const count = 8 + stats.countAdd;
+      const missileDmg = Math.max(30, Math.round(this.player.baseDamage * 2.4 * stats.damageMult));
+      for (let i = 0; i < count; i++) {
         const target = targets[i % Math.max(1, targets.length)];
         const bossActive = Boolean(this.boss && this.boss.active);
         const tx = bossActive ? this.boss?.sprite.x : target?.x;
         const ty = bossActive ? this.boss?.sprite.y : target?.y;
-        const spreadVx = (i - 3.5) * 45;
+        const spreadVx = (i - (count - 1) / 2) * (90 / count);
         this.playerBullets.acquire(
           px + (i - 3.5) * 7,
           py - 16,
@@ -1984,7 +2201,8 @@ export class GameScene extends Phaser.Scene {
       }
       soundEngine.playMissile();
     } else if (activated === 'phaseDash') {
-      const targetY = Math.max(70, this.player.sprite.y - 160);
+      const stats = this.abilityStats('phaseDash');
+      const targetY = Math.max(70, this.player.sprite.y - 160 * stats.powerMult);
       for (let i = 0; i < 4; i++) {
         this.spawnBurst(
           px,
@@ -1998,37 +2216,57 @@ export class GameScene extends Phaser.Scene {
       this.triggerShockwave(px, py, 0x22d3ee);
       soundEngine.playLaser();
     } else if (activated === 'gravityWell') {
-      const gx = Phaser.Math.Clamp(px, 110, this.scale.width - 110);
+      const stats = this.abilityStats('gravityWell');
+      const wellRadius = 170 * stats.radiusMult;
+      const gx = Phaser.Math.Clamp(px, wellRadius * 0.65, this.scale.width - wellRadius * 0.65);
       const gy = Phaser.Math.Clamp(py - 140, 120, this.scale.height * 0.55);
       const circle = this.add
-        .circle(gx, gy, 170, 0x6366f1, 0.1)
+        .circle(gx, gy, wellRadius, 0x6366f1, 0.1)
         .setStrokeStyle(3, 0x818cf8, 0.8)
         .setDepth(6);
       this.gravityWells.push({
         x: gx,
         y: gy,
-        radius: 170,
-        remainingMs: 6000,
+        radius: wellRadius,
+        remainingMs: 6000 * stats.durationMult,
         tickMs: 0,
         circle
       });
       this.triggerShockwave(gx, gy, 0x818cf8);
       soundEngine.playBossWarning();
-      this.showChallengeBanner('GRAVITY WELL DEPLOYED', 'Hostiles are pulled in and damaged for 6 seconds.', 2200, '#818cf8');
+      this.showChallengeBanner('GRAVITY WELL DEPLOYED', 'Hostiles are pulled in and damaged.', 2200, '#818cf8');
     } else if (activated === 'shieldSurge') {
+      const stats = this.abilityStats('shieldSurge');
       this.player.shield = Math.min(
         this.player.maxShield,
-        this.player.shield + Math.round(this.player.maxShield * 0.6)
+        this.player.shield + Math.round(this.player.maxShield * 0.6 * stats.powerMult)
       );
       this.triggerShockwave(px, py, 0x38bdf8);
       this.spawnBurst(px, py, 0x38bdf8, 18);
     } else if (activated === 'vampiricRounds') {
+      const stats = this.abilityStats('vampiricRounds');
       this.triggerShockwave(px, py, 0xe11d48);
       this.spawnBurst(px, py, 0xe11d48, 20);
-      this.showChallengeBanner('VAMPIRIC ROUNDS', 'Every kill repairs 3% of your hull for 8s.', 2400, '#e11d48');
+      this.showChallengeBanner(
+        'VAMPIRIC ROUNDS',
+        `Every kill repairs ${(3 * stats.powerMult).toFixed(1)}% of your hull.`,
+        2400,
+        '#e11d48'
+      );
     } else if (activated === 'minefield') {
       this.dropMines();
-      this.showChallengeBanner('MINEFIELD', 'Three mines armed. They blast hulls and enemy fire.', 2400, '#f59e0b');
+      const mines = 3 + this.abilityStats('minefield').countAdd;
+      this.showChallengeBanner('MINEFIELD', `${mines} mines armed. They blast hulls and enemy fire.`, 2400, '#f59e0b');
+    } else if (activated === 'charms') {
+      const charms = 2 + this.abilityStats('charms').countAdd;
+      this.triggerShockwave(px, py, 0xf472b6);
+      this.spawnBurst(px, py, 0xf472b6, 20);
+      this.showChallengeBanner(
+        'WARDING CHARMS',
+        `${charms} charms orbit your hull and cut every hull they touch.`,
+        2400,
+        '#f472b6'
+      );
     } else if (activated === 'fireBreath') {
       this.triggerShockwave(px, py, 0xfb923c);
       this.spawnBurst(px, py, 0xfb923c, 22);
@@ -2039,9 +2277,10 @@ export class GameScene extends Phaser.Scene {
         '#fb923c'
       );
     } else if (activated === 'rearGuard') {
+      const barrels = 2 + this.abilityStats('rearGuard').countAdd;
       this.triggerShockwave(px, py, 0xf472b6);
       this.spawnBurst(px, py, 0xf472b6, 18);
-      this.showChallengeBanner('AFT BATTERY', 'Rear turret online for 8 seconds.', 2200, '#f472b6');
+      this.showChallengeBanner('AFT BATTERY', `${barrels} rear barrels online.`, 2200, '#f472b6');
     } else if (activated === 'nuke') {
       this.performNuke();
     }
@@ -2660,6 +2899,11 @@ export class GameScene extends Phaser.Scene {
 
   private performNuke(): void {
     const state = saveManager.getState();
+    const stats = this.abilityStats('nuke');
+    const bossSlice = Math.min(0.4, 0.2 + (stats.level - 1) * 0.04);
+    const chainMs = 5000 + (stats.level - 1) * 800;
+    const falloutMs = 18000 + (stats.level - 1) * 3000;
+    const falloutRadius = 132 * stats.radiusMult;
     if (this.mode === 'classic') {
       state.stats.totalNukesUsed += 1;
       evaluateAchievements(state);
@@ -2705,18 +2949,18 @@ export class GameScene extends Phaser.Scene {
       if (!boss.active) continue;
       const safe = Math.min(
         Math.max(0, boss.hp + boss.shield - 1),
-        Math.round(boss.maxHp * 0.2)
+        Math.round(boss.maxHp * bossSlice)
       );
       if (safe > 0) boss.applyDamage(safe);
       boss.flashHit();
       this.spawnBurst(boss.sprite.x, boss.sprite.y, 0xfef08a, 30);
     }
 
-    // Five seconds of chained detonations across the whole arena.
-    this.nukeChainMs = 5000;
+    // Chained detonations across the whole arena. Levels extend the window.
+    this.nukeChainMs = chainMs;
     this.nukeChainTickMs = 0;
 
-    // 30 seconds of radioactive fallout. It never damages the player.
+    // Radioactive fallout. It never damages the player.
     const zonePoints = [
       { x: this.scale.width * 0.25, y: this.scale.height * 0.32 },
       { x: this.scale.width * 0.5, y: this.scale.height * 0.42 },
@@ -2731,16 +2975,16 @@ export class GameScene extends Phaser.Scene {
       this.falloutZones.push({
         x: pt.x,
         y: pt.y,
-        radius: 132,
-        remainingMs: 18000,
+        radius: falloutRadius,
+        remainingMs: falloutMs,
         tickMs: 700,
         circle
       });
     }
-    this.falloutTimeMs = 18000;
+    this.falloutTimeMs = falloutMs;
     this.showChallengeBanner(
       'NUKE DEPLOYED',
-      'Chain detonations for 5s. Every normal hull is gone. Fallout for 18s.',
+      `Chain detonations for ${(chainMs / 1000).toFixed(1)}s. Every normal hull is gone. Fallout for ${Math.round(falloutMs / 1000)}s.`,
       3800,
       '#facc15'
     );
@@ -2806,11 +3050,17 @@ export class GameScene extends Phaser.Scene {
     soundEngine.playExplosion(false);
   }
 
-  /** Minefield: three armed mines around the hull. */
+  /** Minefield: armed mines around the hull. Levels add more mines. */
   private dropMines(): void {
-    for (let i = 0; i < 3; i++) {
-      const x = Phaser.Math.Clamp(this.player.sprite.x + (i - 1) * 54, 30, this.scale.width - 30);
-      const y = Phaser.Math.Clamp(this.player.sprite.y + (i === 1 ? 44 : 14), 80, this.scale.height - 60);
+    const count = 3 + this.abilityStats('minefield').countAdd;
+    for (let i = 0; i < count; i++) {
+      const offset = (i - (count - 1) / 2) * 48;
+      const x = Phaser.Math.Clamp(this.player.sprite.x + offset, 30, this.scale.width - 30);
+      const y = Phaser.Math.Clamp(
+        this.player.sprite.y + (i % 2 === 1 ? 44 : 14),
+        80,
+        this.scale.height - 60
+      );
       const sprite = this.add
         .circle(x, y, 12, 0xf59e0b, 0.28)
         .setStrokeStyle(2, 0xfde68a, 0.9)
@@ -2856,8 +3106,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   private detonateMine(x: number, y: number): void {
-    const radius = 104;
-    const dmg = Math.max(30, Math.round(this.player.baseDamage * 2.4));
+    const stats = this.abilityStats('minefield');
+    const radius = 104 * stats.radiusMult;
+    const dmg = Math.max(30, Math.round(this.player.baseDamage * 2.4 * stats.damageMult));
     this.enemies.forEachActive((enemy) => {
       if (Math.hypot(enemy.sprite.x - x, enemy.sprite.y - y) <= radius) this.damageEnemy(enemy, dmg);
     });
@@ -2917,6 +3168,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateGravityWells(dtMs: number): void {
+    const stats = this.abilityStats('gravityWell');
     for (let i = this.gravityWells.length - 1; i >= 0; i--) {
       const well = this.gravityWells[i];
       well.remainingMs -= dtMs;
@@ -2954,19 +3206,19 @@ export class GameScene extends Phaser.Scene {
         well.tickMs = 400;
         this.enemies.forEachActive((enemy) => {
           if (Math.hypot(enemy.sprite.x - well.x, enemy.sprite.y - well.y) <= well.radius) {
-            this.damageEnemy(enemy, Math.round(enemy.maxHp * 0.04) + 8);
+            this.damageEnemy(enemy, Math.round((enemy.maxHp * 0.04 + 8) * stats.damageMult));
           }
         });
         this.turrets.forEachActive((turret) => {
           if (Math.hypot(turret.sprite.x - well.x, turret.sprite.y - well.y) <= well.radius) {
-            this.damageTurret(turret, 14);
+            this.damageTurret(turret, Math.round(14 * stats.damageMult));
           }
         });
         for (const rt of this.bossRuntimes) {
           const boss = rt.boss;
           if (!boss.active) continue;
           if (Math.hypot(boss.sprite.x - well.x, boss.sprite.y - well.y) <= well.radius + 40) {
-            this.damageBoss(18, boss);
+            this.damageBoss(Math.round(18 * stats.damageMult), boss);
           }
         }
       }
@@ -3615,9 +3867,10 @@ export class GameScene extends Phaser.Scene {
       this.runEnemiesDefeated += 1;
       this.awardKill(enemy);
       if (this.abilities.isActive('vampiricRounds')) {
+        const bite = this.abilityStats('vampiricRounds').powerMult;
         this.player.hp = Math.min(
           this.player.maxHp,
-          this.player.hp + Math.round(this.player.maxHp * 0.03)
+          this.player.hp + Math.round(this.player.maxHp * 0.03 * bite)
         );
         this.spawnBurst(ex, ey, 0xe11d48, 4);
       }
@@ -3896,10 +4149,12 @@ export class GameScene extends Phaser.Scene {
         const cfg = getAbilityConfig(slot.id);
         const boundCode = this.bindings[SLOT_ACTIONS[idx]];
         const keyLabel = boundCode ? formatKeyLabel(boundCode) : SLOT_KEYS[idx] ?? String(idx + 1);
-        return `<button type="button" class="ability-btn is-ready" data-slot="${idx}" style="--ab-accent:${cfg.accentColor}" title="${cfg.name} (${keyLabel})">
+        const level = Math.max(1, this.abilityLevels[slot.id] ?? 1);
+        return `<button type="button" class="ability-btn is-ready" data-slot="${idx}" style="--ab-accent:${cfg.accentColor}" title="${cfg.name} LV ${level} (${keyLabel})">
           <span class="ability-key">${keyLabel}</span>
+          <span class="ability-lv">LV${level}</span>
           <span class="ability-icon">${ABILITY_ICONS[slot.id]}</span>
-          <span class="ability-name">${cfg.name}</span>
+          <span class="ability-name">${cfg.shortName ?? cfg.name}</span>
           <span class="ability-status">READY</span>
         </button>`;
       })
@@ -3917,6 +4172,7 @@ export class GameScene extends Phaser.Scene {
           <div class="hud-right-group">
             <span id="hud-score" class="hud-score-mini" hidden>0</span>
             <div class="hud-coin-mini">${UI_ICONS.coin}<strong id="hud-coins">0</strong></div>
+            <button type="button" id="hud-fs-btn" class="hud-icon-btn" title="Fullscreen (F)" aria-label="Fullscreen">${isFullscreen() ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}</button>
             <button type="button" id="hud-pause-btn" class="hud-icon-btn" title="Pause (ESC)" aria-label="Pause">${UI_ICONS.pause}</button>
           </div>
         </div>
@@ -3976,6 +4232,25 @@ export class GameScene extends Phaser.Scene {
       e.stopPropagation();
       this.togglePause();
     });
+
+    const fsBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-fs-btn');
+    if (fsBtn) {
+      this.stopUiPropagation(fsBtn);
+      const syncFs = (): void => {
+        const on = isFullscreen();
+        fsBtn.innerHTML = on ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter;
+        fsBtn.classList.toggle('is-on', on);
+        fsBtn.setAttribute('aria-pressed', String(on));
+        fsBtn.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Enter fullscreen');
+        fsBtn.title = on ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+      };
+      syncFs();
+      fsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void toggleFullscreen().then(syncFs);
+      });
+      this.fullscreenUnsub = subscribeFullscreen(syncFs);
+    }
 
     const abilityBtns: HudElements['abilityBtns'] = [];
     this.hudRoot.querySelectorAll<HTMLButtonElement>('.ability-btn').forEach((btn) => {
@@ -4596,6 +4871,12 @@ export class GameScene extends Phaser.Scene {
 
   private cleanupScene(): void {
     saveManager.flush();
+    if (this.fullscreenUnsub) {
+      this.fullscreenUnsub();
+      this.fullscreenUnsub = null;
+    }
+    this.charmSprites = [];
+    this.droneSprites = [];
     if (this.keydownGuard) {
       window.removeEventListener('keydown', this.keydownGuard);
       this.keydownGuard = null;

@@ -37,7 +37,8 @@ export type AbilityId =
   | 'fireBreath'
   | 'rearGuard'
   | 'vampiricRounds'
-  | 'minefield';
+  | 'minefield'
+  | 'charms';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -216,9 +217,33 @@ export interface UpgradeConfig {
   unlockWave?: number;
 }
 
+/** One purchasable power level above the base unlock. */
+export interface AbilityTier {
+  /** Coin price for this level. */
+  cost: number;
+  /** Short name of the new unlock. */
+  name: string;
+  /** Player-facing text for what this level adds. */
+  detail: string;
+  damageMult?: number;
+  /** Fire-rate multiplier. 2 means twice as fast. */
+  rateMult?: number;
+  durationMult?: number;
+  cooldownMult?: number;
+  radiusMult?: number;
+  countAdd?: number;
+  critChance?: number;
+  /** Generic strength for shields, heals, slows and similar support effects. */
+  powerMult?: number;
+  /** The orbiting drone fires laser bolts. */
+  laser?: boolean;
+}
+
 export interface AbilityConfig {
   id: AbilityId;
   name: string;
+  /** Compact HUD label so the ability bar never clips long names. */
+  shortName?: string;
   description: string;
   cost: number;
   durationMs: number;
@@ -226,6 +251,8 @@ export interface AbilityConfig {
   keyHint: string;
   accentColor: string;
   unlockWave?: number;
+  /** Levels 2..N. Each entry adds a new effect on top of the base power. */
+  tiers?: AbilityTier[];
 }
 
 export interface EnemyConfig {
@@ -308,8 +335,10 @@ export interface TrailPalette {
   cost: number;
   unlockWave?: number;
   color: string;
-  /** Thruster scale, so each trail has its own silhouette. */
+  /** Thruster width, so each trail has its own silhouette. */
   size: number;
+  /** Thruster length. Long trails stream far behind the hull. */
+  length: number;
 }
 
 export interface AchievementDef {
@@ -388,6 +417,8 @@ export interface SaveDataV1 {
   unlockedShips: string[];
   upgrades: Record<UpgradeId, number>;
   unlockedAbilities: AbilityId[];
+  /** Power level per owned ability. 1 is the base unlock. */
+  abilityLevels: Record<AbilityId, number>;
   equippedAbilities: AbilityId[];
   unlockedCosmetics: string[];
   selectedCosmeticId: string;

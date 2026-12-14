@@ -3554,3 +3554,256 @@ body,
   padding: 4px 8px;
 }
 .hostile-chip i { width: 6px; height: 6px; display: block; }
+
+/* ============================================================
+   POWER LEVELS — every power can be bought again
+   ============================================================ */
+.power-explain {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent-gold);
+  background: rgba(9, 16, 36, 0.9);
+}
+.power-explain strong {
+  font-family: var(--font-pixel);
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+}
+.power-explain span {
+  font-family: var(--font-pixel-body);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
+.power-level-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.power-level-badge {
+  font-family: var(--font-pixel);
+  font-size: 0.52rem;
+  padding: 3px 5px;
+  color: #fde68a;
+  background: #050814;
+  border: 1px solid var(--card-accent, var(--accent-cyan));
+}
+.power-pips { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+.power-pip {
+  display: block;
+  width: 8px;
+  height: 8px;
+  background: #1e293b;
+  border: 1px solid #334155;
+}
+.power-pip.is-on {
+  background: var(--card-accent, var(--accent-cyan));
+  border-color: #f8fafc;
+  box-shadow: 0 0 5px var(--card-accent, var(--accent-cyan));
+}
+.power-stat-tag {
+  margin-left: auto;
+  font-family: var(--font-pixel-body);
+  font-size: 0.64rem;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.power-next {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  background: rgba(5, 8, 20, 0.72);
+  border-left: 2px solid var(--card-accent, var(--accent-cyan));
+}
+.power-next.is-maxed { border-left-color: var(--accent-green); }
+.power-next-kicker {
+  font-family: var(--font-pixel);
+  font-size: 0.46rem;
+  letter-spacing: 0.05em;
+  color: #fde68a;
+}
+.power-next.is-maxed .power-next-kicker { color: var(--accent-green); }
+.power-next-detail {
+  font-family: var(--font-pixel-body);
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: #cbd5e1;
+}
+.shop-card-footer.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: stretch;
+}
+.shop-card-footer.is-split .item-btn { min-height: 38px; }
+.upgrade-btn {
+  border-color: var(--accent-gold);
+  color: #fef3c7;
+  background: #2b2109;
+}
+.upgrade-btn:not(:disabled):hover { background: #3f3009; border-color: #fde68a; }
+.upgrade-btn:disabled { opacity: 0.45; }
+.power-max-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 4px 6px;
+  font-family: var(--font-pixel);
+  font-size: 0.44rem;
+  text-align: center;
+  color: #bbf7d0;
+  background: rgba(20, 83, 45, 0.45);
+  border: 2px solid var(--accent-green);
+}
+.loadout-slot { position: relative; }
+.loadout-slot small {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  font-family: var(--font-pixel);
+  font-size: 0.38rem;
+  line-height: 1.2;
+  padding: 0 2px;
+  color: #e0f2fe;
+  background: #050814;
+  border: 1px solid #38bdf8;
+}
+.shop-card h3,
+.card-desc,
+.role-badge,
+.status-tag { overflow-wrap: break-word; }
+
+/* ============================================================
+   FULLSCREEN — native on desktop and Android, immersive CSS on iOS
+   ============================================================ */
+html.is-pseudo-fullscreen,
+html.is-pseudo-fullscreen body {
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #02030a;
+}
+html.is-pseudo-fullscreen #app {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+}
+/* Keep the 9:16 cabinet frame. The viewport is now the whole screen, so the
+   frame gets the largest size that still fits, exactly like native fullscreen. */
+html.is-pseudo-fullscreen #arcade-frame {
+  border: none;
+  box-shadow: none;
+}
+html.is-pseudo-fullscreen #ui-layer {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.landing-fs-btn {
+  width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.58rem;
+  border-color: #2b4478;
+  color: #bae6fd;
+}
+.landing-fs-btn.is-on { border-color: #22d3ee; background: #0c4a6e; color: #f0f9ff; }
+.landing-fs-hint {
+  font-family: var(--font-pixel-body);
+  font-size: 0.6rem;
+  line-height: 1.35;
+  text-align: center;
+  color: #64748b;
+}
+.ability-btn { position: relative; }
+.ability-lv {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  font-family: var(--font-pixel);
+  font-size: 0.38rem;
+  line-height: 1.3;
+  padding: 0 2px;
+  color: #e0f2fe;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid #334155;
+}
+.hud-icon-btn.is-on { border-color: var(--accent-cyan); background: #0c4a6e; color: #e0f2fe; }
+
+/* ============================================================
+   DEVICE TIDY — one layout that holds together everywhere
+   ============================================================ */
+.arcade-status-right { min-width: 0; flex-wrap: nowrap; }
+.coin-counter { min-width: 0; }
+.coin-counter span { overflow: hidden; text-overflow: ellipsis; }
+.hud-right-group { min-width: 0; flex-wrap: nowrap; }
+.shop-grid { width: 100%; }
+.shop-card { min-width: 0; }
+.shop-card-top > * { min-width: 0; }
+.shop-card-top .ability-card-head { min-width: 0; }
+.ability-card-head > div { min-width: 0; }
+.subscreen-tools { min-width: 0; }
+.mode-prep,
+.mode-select,
+.scroll-pane { padding-left: 1px; padding-right: 1px; }
+
+@media (max-width: 480px) {
+  .power-stat-tag { display: none; }
+  .power-pips { gap: 2px; }
+  .power-pip { width: 7px; height: 7px; }
+  .shop-card { padding: 9px; gap: 7px; }
+  .shop-card-footer.is-split { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .shop-card-footer.is-split .item-btn { font-size: 0.56rem; padding: 7px 4px; }
+  .power-max-tag { font-size: 0.4rem; }
+  .landing-fs-btn { min-height: 40px; font-size: 0.54rem; }
+  .landing-fs-hint { font-size: 0.54rem; }
+  .subscreen-tools { gap: 4px; }
+  .subscreen-header .coin-counter { padding: 4px 6px; }
+  .hud-right-group { gap: 3px; }
+  .hud-coin-mini { padding: 3px 5px; }
+}
+
+@media (max-width: 360px) {
+  .power-pips { display: none; }
+  .power-level-badge { font-size: 0.46rem; }
+  .shop-card-footer.is-split { grid-template-columns: 1fr; }
+  .ability-name { font-size: 0.48rem; }
+  .ability-lv { font-size: 0.34rem; }
+  .hud-wave-badge { font-size: 0.46rem; }
+  .landing-title { font-size: clamp(1.5rem, 11vw, 2.2rem); }
+}
+
+@media (max-height: 620px) {
+  .ability-btn { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
+  .hud-credit { display: none; }
+  .landing-ship { width: 92px; height: 82px; }
+  .landing-ship img { width: 74px; height: 74px; }
+  .landing-actions { gap: 5px; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .landing-ship { display: none; }
+  .landing-hint { display: none; }
+  .landing-fs-hint { display: none; }
+  .landing-title { font-size: clamp(1.4rem, 7vh, 2rem); }
+}
+
+/* Touch targets stay readable on every phone. */
+@media (hover: none) and (pointer: coarse) {
+  .hud-icon-btn { min-width: 30px; min-height: 30px; }
+  .item-btn,
+  .toggle-btn,
+  .bay-chip,
+  .arcade-cmd-btn { min-height: 40px; }
+  .landing-fs-btn { min-height: 44px; }
+}

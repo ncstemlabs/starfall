@@ -29,6 +29,8 @@ export class PlayerShip {
   private barrierActive = false;
   private thrusterAnimMs = 0;
   private thrusterFrame = 0;
+  private thrusterScaleX = 1;
+  private thrusterScaleY = 2.2;
   private muzzleTimerMs = 0;
   private auraPulseSec = 0;
 
@@ -57,7 +59,8 @@ export class PlayerShip {
     this.shieldRegenPerSec = Math.max(0, shieldRegenPerSec);
 
     this.thruster = scene.add
-      .sprite(x, y + 25, 'thruster_0')
+      .sprite(x, y + 22, 'thruster_0')
+      .setOrigin(0.5, 0.12)
       .setTint(parseInt(ship.engineColor.replace('#', ''), 16))
       .setDepth(9);
     this.sprite = scene.add.sprite(x, y, `ship_${ship.id}`).setDepth(10);
@@ -76,9 +79,16 @@ export class PlayerShip {
     this.thruster.setTint(parseInt(hex.replace('#', ''), 16));
   }
 
-  /** Trail size comes from the equipped trail, so each one reads differently. */
+  /** Trail style comes from the equipped trail, so each one reads differently. */
+  public setThrusterStyle(scale: number, length = 3.4): void {
+    this.thrusterScaleX = Math.max(0.6, Math.min(1.8, scale));
+    this.thrusterScaleY = Math.max(2, Math.min(7, length));
+    this.thruster.setScale(this.thrusterScaleX, this.thrusterScaleY);
+  }
+
+  /** Backwards-compatible width-only call. */
   public setThrusterScale(scale: number): void {
-    this.thruster.setScale(Math.max(0.6, Math.min(1.8, scale)));
+    this.setThrusterStyle(scale, this.thrusterScaleY);
   }
 
   public triggerMuzzleFlash(): void {
@@ -136,8 +146,12 @@ export class PlayerShip {
       this.thrusterFrame = 1 - this.thrusterFrame;
       this.thruster.setTexture(this.thrusterFrame === 0 ? 'thruster_0' : 'thruster_1');
     }
-    this.thruster.setScale(overdriveActive ? 1.2 : 1.0, overdriveActive ? 1.45 : 1.0);
-    this.thruster.setPosition(this.sprite.x, this.sprite.y + (overdriveActive ? 28 : 25));
+    // Keep the equipped trail length. Overdrive stretches it without losing it.
+    this.thruster.setScale(
+      this.thrusterScaleX * (overdriveActive ? 1.15 : 1),
+      this.thrusterScaleY * (overdriveActive ? 1.25 : 1)
+    );
+    this.thruster.setPosition(this.sprite.x, this.sprite.y + (overdriveActive ? 24 : 22));
 
     if (this.muzzleTimerMs > 0) {
       this.muzzleTimerMs -= dtMs;

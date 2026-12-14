@@ -1496,6 +1496,23 @@ export function generateAllPixelTextures(scene: Phaser.Scene): void {
 
   drawPixelGrid(
     scene,
+    'charm_orb',
+    [
+      '...WW...',
+      '..WCCW..',
+      '.WCPPCW.',
+      'WCPPPPcW',
+      'WCPPPPcW',
+      '.WCPPCW.',
+      '..WCCW..',
+      '...WW...'
+    ],
+    { W: 0xffffff, C: 0xf472b6, P: 0xfbcfe8, c: 0xbe185d },
+    3
+  );
+
+  drawPixelGrid(
+    scene,
     'orbital_drone',
     [
       '..OOOO..',

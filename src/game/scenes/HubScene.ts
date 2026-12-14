@@ -61,9 +61,9 @@ export class HubScene extends Phaser.Scene {
 
     this.previewThruster = this.add
       .sprite(padX, padY + 40, 'thruster_0')
-      .setScale(1.7)
+      .setOrigin(0.5, 0.12)
       .setTint(parseInt(trailCfg.color.replace('#', ''), 16))
-      .setScale(1.7 * trailCfg.size)
+      .setScale(1.7 * trailCfg.size, 1.7 * trailCfg.length)
       .setDepth(4);
 
     this.previewShip = this.add
@@ -215,8 +215,11 @@ export class HubScene extends Phaser.Scene {
           this.previewThruster.setTexture(this.thrusterFrame === 0 ? 'thruster_0' : 'thruster_1');
         }
         this.previewThruster.setTint(parseInt(trailCfg.color.replace('#', ''), 16));
-        this.previewThruster.setScale(trailCfg.size);
-        this.previewThruster.setPosition(cx, baseY + bob + 40);
+        this.previewThruster.setScale(
+          this.previewThruster.scaleX,
+          1.7 * trailCfg.length
+        );
+        this.previewThruster.setPosition(cx, baseY + bob + 30);
       }
     }
 

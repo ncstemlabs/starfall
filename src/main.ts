@@ -55,4 +55,7 @@ window.addEventListener('resize', resizeGame);
 window.addEventListener('orientationchange', () => window.setTimeout(resizeGame, 120));
 document.addEventListener('fullscreenchange', () => window.setTimeout(resizeGame, 60));
 document.addEventListener('webkitfullscreenchange', () => window.setTimeout(resizeGame, 60));
+// The immersive CSS fullscreen (iPhone and other browsers without the API)
+// changes the viewport without a window resize event.
+window.addEventListener('starfall-fullscreenchange', () => window.setTimeout(resizeGame, 80));
 window.visualViewport?.addEventListener('resize', resizeGame);

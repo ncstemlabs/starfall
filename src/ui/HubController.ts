@@ -1,6 +1,12 @@
 import { soundEngine } from '../audio/soundEngine';
 import { BALANCE } from '../config/balance';
-import { ABILITIES } from '../data/abilities';
+import {
+  ABILITIES,
+  getAbilityLevelStats,
+  getAbilityMaxLevel,
+  getAbilityNextTier,
+  getAbilityUpgradeCost
+} from '../data/abilities';
 import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements';
 import { BOSSES } from '../data/bosses';
 import { COSMETICS } from '../data/cosmetics';
@@ -29,8 +35,10 @@ import {
 } from '../types/game';
 import { ABILITY_ICONS, MODE_ICONS, UI_ICONS } from './icons';
 import { formatKeyLabel } from './keyLabels';
+import { formatCoins } from './numberFormat';
 import {
   FULLSCREEN_ICONS,
+  hasNativeFullscreen,
   isFullscreen,
   isFullscreenSupported,
   subscribeFullscreen,
@@ -62,7 +70,7 @@ const SUBSCREEN_TITLES: Record<Exclude<HubTab, 'hangar' | 'landing'>, string> = 
   garage: 'HANGAR',
   bullets: 'AMMO',
   upgrades: 'UPGRADES',
-  abilities: 'POWER-UPS',
+  abilities: 'POWERS',
   cosmetics: 'PAINT BAY',
   trails: 'TRAILS',
   codex: 'CODEX',
@@ -77,6 +85,7 @@ export class HubController {
   private activeTab: HubTab = 'landing';
   private lastViewKey = '';
   private fullscreenUnsub: (() => void) | null = null;
+  private fsKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   /** True when the garage was opened from a briefing, so BACK returns there. */
   private prepReturn = false;
   private previewShipId: string;
@@ -159,6 +168,18 @@ export class HubController {
     if (!this.fullscreenUnsub) {
       this.fullscreenUnsub = subscribeFullscreen(() => this.syncFullscreenButtons());
     }
+    if (!this.fsKeyHandler) {
+      // F works on desktop and any device with a keyboard.
+      this.fsKeyHandler = (e: KeyboardEvent) => {
+        if (e.code !== 'KeyF' || e.ctrlKey || e.metaKey || e.altKey) return;
+        const el = e.target as HTMLElement | null;
+        if (el && el.closest('input, textarea, select, [contenteditable="true"]')) return;
+        if (this.rebindingAction) return;
+        e.preventDefault();
+        void toggleFullscreen().then(() => this.syncFullscreenButtons());
+      };
+      window.addEventListener('keydown', this.fsKeyHandler);
+    }
 
     this.dailyTimer = window.setInterval(() => {
       if (saveManager.ensureDailyFresh()) {
@@ -188,6 +209,10 @@ export class HubController {
     if (this.fullscreenUnsub) {
       this.fullscreenUnsub();
       this.fullscreenUnsub = null;
+    }
+    if (this.fsKeyHandler) {
+      window.removeEventListener('keydown', this.fsKeyHandler);
+      this.fsKeyHandler = null;
     }
     if (this.dailyTimer !== null) {
       window.clearInterval(this.dailyTimer);
@@ -461,33 +486,22 @@ export class HubController {
   /** Keeps every fullscreen control in sync with the real browser state. */
   private syncFullscreenButtons(): void {
     if (!this.root) return;
-    const supported = isFullscreenSupported();
     const active = isFullscreen();
     this.root.querySelectorAll<HTMLButtonElement>('[data-fs-toggle]').forEach((btn) => {
       const iconOnly = btn.dataset.fsIconOnly === 'true';
       btn.classList.toggle('is-on', active);
-      btn.classList.toggle('is-unsupported', !supported);
+      btn.classList.remove('is-unsupported');
       btn.setAttribute('aria-pressed', String(active));
-      btn.setAttribute(
-        'aria-label',
-        supported ? (active ? 'Exit fullscreen' : 'Enter fullscreen') : 'Fullscreen is not supported on this device'
-      );
-      btn.title = supported
-        ? active
-          ? 'Exit fullscreen'
-          : 'Enter fullscreen'
-        : 'Fullscreen is not supported on this device';
-      btn.disabled = !supported;
+      const label = active ? 'Exit fullscreen' : 'Enter fullscreen';
+      btn.setAttribute('aria-label', label);
+      btn.title = `${label} (F)`;
+      btn.disabled = false;
       btn.innerHTML = iconOnly
         ? active
           ? FULLSCREEN_ICONS.exit
           : FULLSCREEN_ICONS.enter
         : `${active ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${
-            supported
-              ? active
-                ? 'EXIT FULLSCREEN'
-                : 'ENTER FULLSCREEN'
-              : 'FULLSCREEN NOT SUPPORTED ON THIS DEVICE'
+            active ? 'EXIT FULLSCREEN' : 'FULLSCREEN'
           }</span>`;
     });
   }
@@ -541,6 +555,10 @@ export class HubController {
           <div class="landing-links">
             <button type="button" id="landing-hub-btn" class="px-btn">ENTER HUB</button>
           </div>
+          <button type="button" class="px-btn landing-fs-btn ${fsActive ? 'is-on' : ''}" data-fs-toggle="true" aria-pressed="${fsActive}">
+            ${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${fsActive ? 'EXIT FULLSCREEN' : 'FULLSCREEN'}</span>
+          </button>
+          <p class="landing-fs-hint">Fullscreen works on phone, tablet and desktop.</p>
         </div>
 
         <footer class="landing-footer">
@@ -882,6 +900,13 @@ export class HubController {
       const equipped = state.equippedAbilities.includes(ab.id);
       const waveMet = !ab.unlockWave || state.stats.highestWave >= ab.unlockWave;
       const canAfford = !unlocked && waveMet && state.coins >= ab.cost;
+      const maxLevel = getAbilityMaxLevel(ab);
+      const level = unlocked ? Math.max(1, Math.min(maxLevel, state.abilityLevels[ab.id] ?? 1)) : 0;
+      const levelStats = getAbilityLevelStats(ab.id, Math.max(1, level));
+      const nextTier = unlocked ? getAbilityNextTier(ab, level) : null;
+      const nextCost = unlocked ? getAbilityUpgradeCost(ab, level) : 0;
+      const maxed = unlocked && level >= maxLevel;
+      const canUpgrade = Boolean(nextTier) && waveMet && state.coins >= nextCost;
 
       let stateClass = 'state-locked-poor';
       if (equipped) stateClass = 'state-selected';
@@ -896,32 +921,61 @@ export class HubController {
       if (!unlocked) {
         actionHtml = `<button class="item-btn purchase-btn" data-buy-ability="${ab.id}" ${canAfford ? '' : 'disabled'}>
           <span class="mini-coin"></span>
-          <span>${ab.cost} • BUY</span>
+          <span>${formatCoins(ab.cost)} • BUY</span>
         </button>`;
-      } else if (equipped) {
-        actionHtml = `<button class="item-btn unequip-btn" data-toggle-ability="${ab.id}">UNEQUIP</button>`;
       } else {
         const fullSlots = state.equippedAbilities.length >= capacity;
-        actionHtml = `<button class="item-btn select-btn" data-toggle-ability="${ab.id}" ${fullSlots ? 'disabled' : ''}>
-          ${fullSlots ? `${capacity}/${capacity} FULL` : 'EQUIP'}
-        </button>`;
+        const equipAction = equipped
+          ? `<button class="item-btn unequip-btn" data-toggle-ability="${ab.id}">UNEQUIP</button>`
+          : `<button class="item-btn select-btn" data-toggle-ability="${ab.id}" ${fullSlots ? 'disabled' : ''}>
+              ${fullSlots ? `${capacity}/${capacity} FULL` : 'EQUIP'}
+            </button>`;
+        const upgradeAction = maxed
+          ? `<span class="power-max-tag">MAX LEVEL ${maxLevel}</span>`
+          : `<button class="item-btn upgrade-btn" data-upgrade-ability="${ab.id}" ${canUpgrade ? '' : 'disabled'}>
+              <span class="mini-coin"></span>
+              <span>${formatCoins(nextCost)} • LV ${level + 1}</span>
+            </button>`;
+        actionHtml = `${upgradeAction}${equipAction}`;
       }
 
+      const pips = Array.from({ length: maxLevel })
+        .map((_, i) => `<span class="power-pip ${i < level ? 'is-on' : ''}"></span>`)
+        .join('');
+
       return `
-        <article class="shop-card ${stateClass}" style="--card-accent:${ab.accentColor}">
+        <article class="shop-card power-card ${stateClass}" style="--card-accent:${ab.accentColor}">
           <div class="shop-card-top">
             <div class="ability-card-head">
               <span class="ability-card-icon">${ABILITY_ICONS[ab.id]}</span>
               <div>
                 <h3>${ab.name}</h3>
-                <span class="role-badge">CD ${(ab.cooldownMs / 1000).toFixed(0)}S • ${(ab.durationMs / 1000).toFixed(1)}S</span>
+                <span class="role-badge">CD ${(ab.cooldownMs / 1000).toFixed(0)}S • DUR ${(ab.durationMs / 1000).toFixed(1)}S</span>
               </div>
             </div>
             <span class="status-tag">${equipped ? 'EQUIPPED' : unlocked ? 'OWNED' : 'LOCKED'}</span>
           </div>
           <p class="card-desc">${ab.description}</p>
+          <div class="power-level-row">
+            <span class="power-level-badge">LV ${Math.max(level, 0)}/${maxLevel}</span>
+            <span class="power-pips" aria-hidden="true">${pips}</span>
+            ${unlocked ? `<span class="power-stat-tag">DMG ×${levelStats.damageMult.toFixed(2)}</span>` : ''}
+          </div>
+          ${
+            nextTier
+              ? `<div class="power-next">
+                  <span class="power-next-kicker">NEXT • ${nextTier.name}</span>
+                  <span class="power-next-detail">${nextTier.detail}</span>
+                </div>`
+              : maxed
+              ? `<div class="power-next is-maxed">
+                  <span class="power-next-kicker">ALL UNLOCKS ACTIVE</span>
+                  <span class="power-next-detail">This power is fully upgraded.</span>
+                </div>`
+              : ''
+          }
           ${reqHtml}
-          <div class="shop-card-footer">${actionHtml}</div>
+          <div class="shop-card-footer is-split">${actionHtml}</div>
         </article>
       `;
     }).join('');
@@ -937,12 +991,16 @@ export class HubController {
             ${Array.from({ length: capacity })
               .map((_, i) => {
                 const id = state.equippedAbilities[i];
-                return id
-                  ? `<span class="loadout-slot is-filled" title="${ABILITIES.find((a) => a.id === id)?.name ?? id}">${ABILITY_ICONS[id]}</span>`
-                  : `<span class="loadout-slot">${i + 1}</span>`;
+                if (!id) return `<span class="loadout-slot">${i + 1}</span>`;
+                const lvl = state.abilityLevels[id] ?? 1;
+                return `<span class="loadout-slot is-filled" title="${ABILITIES.find((a) => a.id === id)?.name ?? id} • LV ${lvl}">${ABILITY_ICONS[id]}<small>${lvl}</small></span>`;
               })
               .join('')}
           </div>
+        </div>
+        <div class="power-explain panel-card">
+          <strong>POWER LEVELS</strong>
+          <span>Buy the same power again to unlock a new effect. Level 2 starts at 10K and the price climbs to 1.5M for the final NUKE level.</span>
         </div>
         <div class="shop-grid">${html}</div>
       </section>
@@ -1461,18 +1519,13 @@ export class HubController {
             class="toggle-btn fs-toggle-btn ${fsActive ? 'on' : ''} ${fsSupported ? '' : 'is-unsupported'}"
             data-fs-toggle="true"
             aria-pressed="${fsActive}"
-            ${fsSupported ? '' : 'disabled'}
           >${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${
-            fsSupported
-              ? fsActive
-                ? 'EXIT FULLSCREEN'
-                : 'ENTER FULLSCREEN'
-              : 'FULLSCREEN NOT SUPPORTED ON THIS DEVICE'
+            fsActive ? 'EXIT FULLSCREEN' : 'FULLSCREEN'
           }</span></button>
           <p class="muted-text">${
-            fsSupported
-              ? 'Fullscreen hides the browser bars. The game keeps its 9:16 frame and resizes itself.'
-              : 'This browser blocks fullscreen. Use the browser menu, or add the game to your home screen.'
+            hasNativeFullscreen()
+              ? 'Fullscreen hides the browser bars. The game keeps its 9:16 frame and resizes itself. The F key also toggles it.'
+              : 'This browser has no page fullscreen API. FULLSCREEN switches to immersive mode: the game fills the screen, keeps its 9:16 frame and the buttons stay on top. The F key also toggles it on a keyboard.'
           }</p>
         </div>
 
@@ -2087,10 +2140,33 @@ export class HubController {
 
         state.coins -= abCfg.cost;
         state.unlockedAbilities.push(abCfg.id);
+        state.abilityLevels[abCfg.id] = 1;
         const currentShip = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
         if (state.equippedAbilities.length < currentShip.abilitySlots) {
           state.equippedAbilities.push(abCfg.id);
         }
+        evaluateAchievements(state);
+        saveManager.persist(state);
+        soundEngine.playPurchase();
+        this.render();
+      };
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-upgrade-ability]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.upgradeAbility as AbilityId | undefined;
+        const abCfg = id ? ABILITIES.find((a) => a.id === id) : undefined;
+        const state = saveManager.getState();
+        if (!abCfg || !state.unlockedAbilities.includes(abCfg.id)) return;
+        if (abCfg.unlockWave && state.stats.highestWave < abCfg.unlockWave) return;
+        const maxLevel = getAbilityMaxLevel(abCfg);
+        const level = state.abilityLevels[abCfg.id] ?? 1;
+        if (level >= maxLevel) return;
+        const cost = getAbilityUpgradeCost(abCfg, level);
+        if (cost <= 0 || state.coins < cost) return;
+
+        state.coins -= cost;
+        state.abilityLevels[abCfg.id] = level + 1;
         evaluateAchievements(state);
         saveManager.persist(state);
         soundEngine.playPurchase();

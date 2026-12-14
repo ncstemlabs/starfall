@@ -120,6 +120,13 @@ export function createDefaultStats(): PlayerStats {
   };
 }
 
+export function createDefaultAbilityLevels(): Record<AbilityId, number> {
+  const levels = {} as Record<AbilityId, number>;
+  for (const cfg of ABILITIES) levels[cfg.id] = 0;
+  levels.doubleShot = 1;
+  return levels;
+}
+
 export function createDefaultSave(): SaveDataV1 {
   return {
     version: CURRENT_VERSION,
@@ -131,6 +138,7 @@ export function createDefaultSave(): SaveDataV1 {
       return acc;
     }, {} as Record<UpgradeId, number>),
     unlockedAbilities: ['doubleShot'],
+    abilityLevels: createDefaultAbilityLevels(),
     equippedAbilities: ['doubleShot'],
     unlockedCosmetics: ['default_cyan'],
     selectedCosmeticId: 'default_cyan',
@@ -203,6 +211,19 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     )
   );
   if (unlockedAbilities.length === 0) unlockedAbilities.push('doubleShot');
+
+  // Power levels: owned powers start at level 1, and old saves get level 1 for
+  // free. A missing or broken value never deletes the owned power itself.
+  const rawAbilityLevels = (obj.abilityLevels && typeof obj.abilityLevels === 'object'
+    ? obj.abilityLevels
+    : {}) as Record<string, unknown>;
+  const abilityLevels = createDefaultAbilityLevels();
+  for (const cfg of ABILITIES) {
+    const maxLevel = 1 + (cfg.tiers?.length ?? 0);
+    const owned = unlockedAbilities.includes(cfg.id);
+    const stored = clampNonNegInt(rawAbilityLevels[cfg.id], owned ? 1 : 0);
+    abilityLevels[cfg.id] = owned ? Math.min(maxLevel, Math.max(1, stored)) : 0;
+  }
 
   const rawEquipped = Array.isArray(obj.equippedAbilities)
     ? obj.equippedAbilities
@@ -460,6 +481,7 @@ function sanitizeSave(raw: unknown): SaveDataV1 {
     unlockedShips,
     upgrades,
     unlockedAbilities,
+    abilityLevels,
     equippedAbilities,
     unlockedCosmetics,
     selectedCosmeticId,

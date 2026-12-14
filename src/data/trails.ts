@@ -8,7 +8,8 @@ export const TRAILS: TrailPalette[] = [
     description: 'The stock engine flame. Clean cyan burn.',
     cost: 0,
     color: '#22d3ee',
-    size: 1
+    size: 1,
+    length: 3.4
   },
   {
     id: 'comet_tail',
@@ -16,7 +17,8 @@ export const TRAILS: TrailPalette[] = [
     description: 'A cold white streak that reads well on dark waves.',
     cost: 450,
     color: '#f8fafc',
-    size: 1.1
+    size: 1.1,
+    length: 4.2
   },
   {
     id: 'ember_wake',
@@ -25,7 +27,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 900,
     unlockWave: 6,
     color: '#fb923c',
-    size: 1.2
+    size: 1.2,
+    length: 4.6
   },
   {
     id: 'toxic_stream',
@@ -34,7 +37,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 1500,
     unlockWave: 10,
     color: '#4ade80',
-    size: 1
+    size: 1,
+    length: 3.6
   },
   {
     id: 'void_ribbon',
@@ -43,7 +47,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 2600,
     unlockWave: 16,
     color: '#a855f7',
-    size: 1.25
+    size: 1.25,
+    length: 5
   },
   {
     id: 'solar_corona',
@@ -52,7 +57,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 4200,
     unlockWave: 22,
     color: '#facc15',
-    size: 1.4
+    size: 1.4,
+    length: 5.6
   },
   {
     id: 'retrowave',
@@ -61,7 +67,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 6500,
     unlockWave: 30,
     color: '#f472b6',
-    size: 1.3
+    size: 1.3,
+    length: 4.4
   },
   {
     id: 'ghost_drive',
@@ -70,7 +77,8 @@ export const TRAILS: TrailPalette[] = [
     cost: 9000,
     unlockWave: 36,
     color: '#c4b5fd',
-    size: 1.15
+    size: 1.15,
+    length: 4.8
   }
 ];
 
