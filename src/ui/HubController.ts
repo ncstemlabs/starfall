@@ -96,6 +96,7 @@ export class HubController {
   private rebindingAction: ControlAction | null = null;
   /** Expensive power levels ask for a second click before they spend. */
   private pendingUpgradeId: string | null = null;
+  private pendingUpgradeAt = 0;
   private rebindHandler: ((e: KeyboardEvent) => void) | null = null;
   private readonly onPlay: () => void;
   private readonly onStartTraining: (cfg: TrainingConfig) => void;
@@ -896,6 +897,14 @@ export class HubController {
     return `<section class="scroll-pane shop-grid">${html}</section>`;
   }
 
+  /** A 500K+ level is armed for 8s, and a double-click cannot spend it. */
+  private isConfirmArmed(id: string): boolean {
+    return (
+      this.pendingUpgradeId === id &&
+      performance.now() - this.pendingUpgradeAt < 8000
+    );
+  }
+
   /** "CURRENT" line under the level pips, so the card shows real level values. */
   private abilityNowLabel(ab: AbilityConfig, stats: ReturnType<typeof getAbilityLevelStats>): string {
     const parts: string[] = [];
@@ -920,6 +929,36 @@ export class HubController {
       parts.push(`FALLOUT ${Math.round(nuke.falloutMs / 1000)}S`);
       parts.push(`BOSS ${Math.round(nuke.bossSlice * 100)}%`);
     } else {
+      switch (ab.id) {
+        case 'nanoRepair':
+          parts.push(`HEAL ${Math.round(30 * stats.powerMult)}% HP • ${Math.round(35 * stats.powerMult)}% SH`);
+          break;
+        case 'shieldSurge':
+          parts.push(`SHIELD ${Math.round(60 * stats.powerMult)}%`);
+          break;
+        case 'phaseDash':
+          parts.push(`DASH ${Math.round(100 * stats.powerMult)}%`);
+          break;
+        case 'vampiricRounds':
+          parts.push(`HULL ${(3 * stats.powerMult).toFixed(1)}%/KILL`);
+          break;
+        case 'bulletEater':
+          parts.push(`SHIELD ${(3 * stats.powerMult).toFixed(1)}/SHOT`);
+          parts.push(`COINS ×${stats.powerMult.toFixed(2)}`);
+          break;
+        case 'chronoField':
+          parts.push(`ENEMY SPEED ${Math.round((0.4 / stats.powerMult) * 100)}%`);
+          break;
+        case 'overdrive':
+          parts.push(`SPEED +${Math.round(35 * stats.powerMult)}%`);
+          break;
+        case 'afterburner':
+          parts.push(`SPEED +${Math.round(45 * stats.powerMult)}%`);
+          break;
+        case 'energyShield':
+          parts.push(`RADIUS ${Math.round(stats.radiusMult * 100)}%`);
+          break;
+      }
       parts.push(`DUR ${((ab.durationMs * stats.durationMult) / 1000).toFixed(1)}S`);
       if (stats.damageMult > 1.001) parts.push(`DMG ×${stats.damageMult.toFixed(2)}`);
     }
@@ -943,8 +982,13 @@ export class HubController {
       const nextCost = unlocked ? getAbilityUpgradeCost(ab, level) : 0;
       const maxed = unlocked && level >= maxLevel;
       const canUpgrade = Boolean(nextTier) && waveMet && state.coins >= nextCost;
-      const needsConfirm =
-        nextCost >= 500000 && this.pendingUpgradeId === ab.id;
+      const needsConfirm = nextCost >= 500000 && this.isConfirmArmed(ab.id);
+      const nukeBadge =
+        ab.id === 'nuke'
+          ? `CD ${((ab.cooldownMs * levelStats.cooldownMult) / 1000).toFixed(0)}S • CHAIN ${(
+              getNukeLevelValues(levelStats.level).chainMs / 1000
+            ).toFixed(1)}S`
+          : `CD ${((ab.cooldownMs * levelStats.cooldownMult) / 1000).toFixed(0)}S • DUR ${((ab.durationMs * levelStats.durationMult) / 1000).toFixed(1)}S`;
 
       let stateClass = 'state-locked-poor';
       if (equipped) stateClass = 'state-selected';
@@ -988,7 +1032,7 @@ export class HubController {
               <span class="ability-card-icon">${ABILITY_ICONS[ab.id]}</span>
               <div>
                 <h3>${ab.name}</h3>
-                <span class="role-badge">CD ${((ab.cooldownMs * levelStats.cooldownMult) / 1000).toFixed(0)}S • DUR ${((ab.durationMs * levelStats.durationMult) / 1000).toFixed(1)}S</span>
+                <span class="role-badge">${nukeBadge}</span>
               </div>
             </div>
             <span class="status-tag">${equipped ? 'EQUIPPED' : unlocked ? 'OWNED' : 'LOCKED'}</span>
@@ -2204,12 +2248,17 @@ export class HubController {
         const cost = getAbilityUpgradeCost(abCfg, level);
         if (cost <= 0 || state.coins < cost) return;
 
-        // A 500K+ purchase takes two clicks. One stray tap never spends it.
-        if (cost >= 500000 && this.pendingUpgradeId !== abCfg.id) {
-          this.pendingUpgradeId = abCfg.id;
-          soundEngine.playClick();
-          this.render();
-          return;
+        // A 500K+ purchase takes two clicks, and a fast double-click never
+        // spends it: the confirm click must come at least 600ms later.
+        if (cost >= 500000) {
+          if (!this.isConfirmArmed(abCfg.id)) {
+            this.pendingUpgradeId = abCfg.id;
+            this.pendingUpgradeAt = performance.now();
+            soundEngine.playClick();
+            this.render();
+            return;
+          }
+          if (performance.now() - this.pendingUpgradeAt < 600) return;
         }
         this.pendingUpgradeId = null;
 

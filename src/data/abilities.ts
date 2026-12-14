@@ -460,7 +460,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'nuke',
     shortName: 'NUKE',
     name: 'NUKE',
-    description: 'Ultimate. Chain explosions for 5s. Kills every normal hull and batters bosses.',
+    description: 'Ultimate. Chain explosions that kill every normal hull and batter bosses.',
     cost: 90000,
     durationMs: 5000,
     cooldownMs: 90000,
@@ -469,7 +469,7 @@ export const ABILITIES: AbilityConfig[] = [
     unlockWave: 12,
     tiers: [
       t(N[0], 'Bigger Sun', '+4% boss damage, +25% fallout size', { radiusMult: 1.25 }),
-      t(N[1], 'Long Chain', '+0.8s chain, +3s fallout', { powerMult: 1.15 }),
+      t(N[1], 'Long Chain', '+0.8s chain, +3s fallout'),
       t(N[2], 'Deep Fallout', '+3s fallout, +25% size', { radiusMult: 1.25 }),
       t(N[3], 'Final Sun', '+8% boss damage, +0.8s chain')
     ]
@@ -486,7 +486,7 @@ export function getNukeLevelValues(rawLevel: number): {
   const level = Math.max(1, Math.min(5, Math.floor(rawLevel)));
   return {
     level,
-    bossSlice: Math.min(0.4, 0.2 + (level - 1) * 0.04),
+    bossSlice: Math.min(0.4, 0.2 + (level - 1) * 0.04 + (level >= 5 ? 0.04 : 0)),
     chainMs: 5000 + (level - 1) * 800,
     falloutMs: 18000 + (level - 1) * 3000
   };

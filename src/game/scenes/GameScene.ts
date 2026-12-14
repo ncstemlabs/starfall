@@ -2240,7 +2240,7 @@ export class GameScene extends Phaser.Scene {
         const spreadVx = (i - (count - 1) / 2) * Math.max(22, 360 / count);
         const missileCrit = stats.critChance > 0 && Math.random() < stats.critChance;
         this.playerBullets.acquire(
-          px + (i - 3.5) * 7,
+          px + (i - (count - 1) / 2) * 7,
           py - 16,
           spreadVx,
           -440,
