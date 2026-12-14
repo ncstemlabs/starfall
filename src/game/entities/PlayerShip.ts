@@ -27,6 +27,7 @@ export class PlayerShip {
   private shieldRegenPerSec = 0;
   private timeSinceDamageMs = 0;
   private barrierActive = false;
+  private barrierScale = 1;
   private thrusterAnimMs = 0;
   private thrusterFrame = 0;
   private thrusterScaleX = 1;
@@ -102,6 +103,11 @@ export class PlayerShip {
     this.shieldAura.setVisible(active);
   }
 
+  /** Phase Barrier level upgrades widen the visible barrier. */
+  public setBarrierScale(scale: number): void {
+    this.barrierScale = Math.max(1, Math.min(2, scale));
+  }
+
   public updateTimersAndRegen(dtMs: number, overdriveActive = false): void {
     if (this.invulnTimerMs > 0) {
       this.invulnTimerMs = Math.max(0, this.invulnTimerMs - dtMs);
@@ -164,8 +170,10 @@ export class PlayerShip {
     this.shieldAura.setPosition(this.sprite.x, this.sprite.y);
     if (this.barrierActive) {
       this.auraPulseSec += dtMs / 1000;
-      const scale = 1 + Math.sin(this.auraPulseSec * 10) * 0.06;
-      this.shieldAura.setScale(scale);
+      const pulse = 1 + Math.sin(this.auraPulseSec * 10) * 0.06;
+      this.shieldAura.setScale(pulse * this.barrierScale);
+    } else if (this.shieldAura.scaleX !== 1) {
+      this.shieldAura.setScale(1);
     }
   }
 

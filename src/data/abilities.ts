@@ -452,7 +452,7 @@ export const ABILITIES: AbilityConfig[] = [
       t(A[1], 'Wide Orbit', '+25% orbit radius', { radiusMult: 1.25 }),
       t(A[2], 'Sharp Charms', '+35% contact damage', { damageMult: 1.35 }),
       t(A[3], 'Warding Orbit', 'Charms now destroy enemy shots', { powerMult: 1.15 }),
-      t(A[4], 'Fourth Charm', '+1 charm, +15% speed', { countAdd: 1 }),
+      t(A[4], 'Fourth Charm', '+1 charm, faster orbit', { countAdd: 1 }),
       t(A[5], 'Halo Storm', '+50% damage, +30% time', { damageMult: 1.5, durationMult: 1.3 })
     ]
   },

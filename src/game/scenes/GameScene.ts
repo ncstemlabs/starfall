@@ -1290,6 +1290,7 @@ export class GameScene extends Phaser.Scene {
     this.player.setBarrierActive(
       this.abilities.isActive('energyShield') || this.abilities.isActive('phaseDash')
     );
+    this.player.setBarrierScale(this.abilityStats('energyShield').radiusMult);
     this.player.updateTimersAndRegen(dtMs, overdriveActive);
 
     if (this.mode === 'classic' || this.mode === 'hardcore') this.updateChallengeState(dtMs);
@@ -1617,7 +1618,13 @@ export class GameScene extends Phaser.Scene {
     const laserStats = this.abilityStats('laserCannon');
     this.playerLaserTickMs = Math.max(60, 130 / laserStats.rateMult);
 
-    const beamDmg = Math.round(this.player.baseDamage * 1.15 * laserStats.damageMult);
+    const beamCrit = laserStats.critChance > 0 && Math.random() < laserStats.critChance;
+    const beamDmg = Math.round(
+      this.player.baseDamage *
+        1.15 *
+        laserStats.damageMult *
+        (beamCrit ? this.critMultiplier : 1)
+    );
     const beamHalfWidth = 20 * laserStats.radiusMult;
 
     this.enemies.forEachActive((e) => {
@@ -1895,10 +1902,18 @@ export class GameScene extends Phaser.Scene {
     const overdrivePower = this.abilities.isActive('overdrive')
       ? this.abilityStats('overdrive').powerMult
       : 0;
+    const splitRate = this.abilities.isActive('doubleShot')
+      ? this.abilityStats('doubleShot').rateMult
+      : 1;
+    const spreadRate = this.abilities.isActive('tripleSpread')
+      ? this.abilityStats('tripleSpread').rateMult
+      : 1;
     const rapidMult =
       (this.hasActivePowerUp('rapidFire') ? 1.65 : 1) *
       (this.hasActivePowerUp('overcharge') ? 1.4 : 1) *
-      (overdrivePower > 0 ? 1 + 0.35 * overdrivePower : 1);
+      (overdrivePower > 0 ? 1 + 0.35 * overdrivePower : 1) *
+      splitRate *
+      spreadRate;
 
     const laserPower = this.abilities.isActive('laserCannon')
       ? this.abilityStats('laserCannon')
@@ -1953,11 +1968,30 @@ export class GameScene extends Phaser.Scene {
         { length: spreadCount },
         (_, i) => -spreadSpan / 2 + (spreadSpan * i) / Math.max(1, spreadCount - 1)
       );
-      const spreadDmg = Math.max(1, Math.round(baseDmg * 0.7 * spreadStats.damageMult));
+      const spreadBase = Math.max(1, Math.round(baseDmg * 0.7 * spreadStats.damageMult));
       for (const a of angles) {
         const vx = Math.sin(a) * speed;
         const vy = -Math.cos(a) * speed;
-        this.playerBullets.acquire(px, py, vx, vy, spreadDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
+        const spreadCrit =
+          spreadStats.critChance > 0 && Math.random() < spreadStats.critChance;
+        this.playerBullets.acquire(
+          px,
+          py,
+          vx,
+          vy,
+          spreadCrit ? Math.round(spreadBase * this.critMultiplier) : spreadBase,
+          true,
+          projTex,
+          spreadCrit ? 0xfef08a : finalTint,
+          false,
+          undefined,
+          undefined,
+          1,
+          piercing,
+          scale,
+          explosiveRadius,
+          splashMult
+        );
       }
     } else if (projCfg.pattern === 'scatter') {
       const angles = [-0.18, 0, 0.18];
@@ -2155,15 +2189,21 @@ export class GameScene extends Phaser.Scene {
       const count = 8 + stats.countAdd;
       for (let i = 0; i < count; i++) {
         const x = 24 + ((this.scale.width - 48) * i) / (count - 1);
+        const meteorCrit = stats.critChance > 0 && Math.random() < stats.critChance;
         this.playerBullets.acquire(
           x,
           this.scale.height - 20,
           Phaser.Math.Between(-24, 24),
           -620,
-          Math.round(this.player.baseDamage * 1.9 * stats.damageMult),
+          Math.round(
+            this.player.baseDamage *
+              1.9 *
+              stats.damageMult *
+              (meteorCrit ? this.critMultiplier : 1)
+          ),
           true,
           'proj_starfall',
-          undefined,
+          meteorCrit ? 0xfef08a : undefined,
           false,
           undefined,
           undefined,
@@ -2185,15 +2225,16 @@ export class GameScene extends Phaser.Scene {
         const tx = bossActive ? this.boss?.sprite.x : target?.x;
         const ty = bossActive ? this.boss?.sprite.y : target?.y;
         const spreadVx = (i - (count - 1) / 2) * (90 / count);
+        const missileCrit = stats.critChance > 0 && Math.random() < stats.critChance;
         this.playerBullets.acquire(
           px + (i - 3.5) * 7,
           py - 16,
           spreadVx,
           -440,
-          missileDmg,
+          missileCrit ? Math.round(missileDmg * this.critMultiplier) : missileDmg,
           true,
           'proj_missile',
-          undefined,
+          missileCrit ? 0xfef08a : undefined,
           true,
           typeof tx === 'number' ? tx : undefined,
           typeof ty === 'number' ? ty : undefined

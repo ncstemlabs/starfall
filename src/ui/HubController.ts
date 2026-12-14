@@ -307,6 +307,7 @@ export class HubController {
             <h2 class="subscreen-title">${title}</h2>
             <div class="subscreen-tools">
               <button type="button" id="hub-home-btn" class="px-btn px-btn-back px-btn-home" title="Main page" aria-label="Return to main page">${HOME_ICON}<span>MAIN</span></button>
+              <button type="button" class="hud-icon-btn" data-fs-toggle="true" data-fs-icon-only="true" aria-label="Fullscreen" title="Fullscreen (F)">${isFullscreen() ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}</button>
               <div class="coin-counter" aria-label="Coin balance">
                 ${UI_ICONS.coin}
                 <span>${state.coins.toLocaleString()}</span>
