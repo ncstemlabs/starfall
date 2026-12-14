@@ -87,11 +87,6 @@ export class PlayerShip {
     this.thruster.setScale(this.thrusterScaleX, this.thrusterScaleY);
   }
 
-  /** Backwards-compatible width-only call. */
-  public setThrusterScale(scale: number): void {
-    this.setThrusterStyle(scale, this.thrusterScaleY);
-  }
-
   public triggerMuzzleFlash(): void {
     this.muzzleTimerMs = 45;
     this.muzzleFlash.setPosition(this.sprite.x, this.sprite.y - 24);

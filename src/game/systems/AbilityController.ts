@@ -40,11 +40,6 @@ export class AbilityController {
     }
   }
 
-  /** Power level of one slot. 1 for a fresh unlock. */
-  public getLevel(id: AbilityId): number {
-    return getAbilityLevelStats(id, this.levels[id] ?? 1).level;
-  }
-
   /** Aggregated level multipliers for one power. */
   public getStats(id: AbilityId) {
     return getAbilityLevelStats(id, this.levels[id] ?? 1);

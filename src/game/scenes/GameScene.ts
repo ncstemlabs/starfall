@@ -2,7 +2,11 @@ import Phaser from 'phaser';
 import { soundEngine } from '../../audio/soundEngine';
 import { BALANCE, calculateReviveCost } from '../../config/balance';
 import { evaluateAchievements } from '../../data/achievements';
-import { getAbilityConfig, getAbilityLevelStats } from '../../data/abilities';
+import {
+  getAbilityConfig,
+  getAbilityLevelStats,
+  getNukeLevelValues
+} from '../../data/abilities';
 import { getBossForWave } from '../../data/bosses';
 import { getCosmeticById } from '../../data/cosmetics';
 import { getBulletTint } from '../../data/bulletTints';
@@ -614,7 +618,7 @@ export class GameScene extends Phaser.Scene {
     this.droneAngle = 0;
     this.droneFireMs = 0;
 
-    this.charmSprites = Array.from({ length: 5 }, () =>
+    this.charmSprites = Array.from({ length: 4 }, () =>
       this.add.sprite(-100, -100, 'charm_orb').setDepth(12).setVisible(false)
     );
     this.charmAngle = 0;
@@ -753,8 +757,16 @@ export class GameScene extends Phaser.Scene {
     // Track bound keys directly so custom bindings work with any key code.
     this.keydownGuard = (e: KeyboardEvent) => {
       soundEngine.unlock();
-      // F toggles fullscreen in every mode and on every device.
-      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // F toggles fullscreen in every mode and on every device. A bound key or
+      // a key repeat never fights the player's own controls.
+      if (
+        e.code === 'KeyF' &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !Object.values(this.bindings).includes('KeyF')
+      ) {
         void toggleFullscreen();
       }
       this.pressedKeys.add(e.code);
@@ -2007,7 +2019,8 @@ export class GameScene extends Phaser.Scene {
         : null;
       const streams = splitStats ? 2 + splitStats.countAdd : 2;
       for (let i = 0; i < streams; i++) {
-        const offset = (i - (streams - 1) / 2) * 12;
+        // Level 1 keeps the original ±11 px twin barrels; extra streams sit tighter.
+        const offset = (i - (streams - 1) / 2) * (streams <= 2 ? 22 : 12);
         const splitCrit =
           splitStats && splitStats.critChance > 0 && Math.random() < splitStats.critChance;
         const splitDmg = splitStats
@@ -2043,7 +2056,7 @@ export class GameScene extends Phaser.Scene {
       const rearDmg = Math.max(1, Math.round(baseDmg * 0.85 * rearStats.damageMult));
       const rearSpeed = speed * 0.92;
       for (let i = 0; i < barrels; i++) {
-        const offset = (i - (barrels - 1) / 2) * 18;
+        const offset = (i - (barrels - 1) / 2) * (barrels <= 2 ? 20 : 18);
         this.playerBullets.acquire(px + offset, py + 46, 0, rearSpeed, rearDmg, true, projTex, finalTint, false, undefined, undefined, 1, piercing, scale, explosiveRadius, splashMult);
       }
     }
@@ -2224,7 +2237,7 @@ export class GameScene extends Phaser.Scene {
         const bossActive = Boolean(this.boss && this.boss.active);
         const tx = bossActive ? this.boss?.sprite.x : target?.x;
         const ty = bossActive ? this.boss?.sprite.y : target?.y;
-        const spreadVx = (i - (count - 1) / 2) * (90 / count);
+        const spreadVx = (i - (count - 1) / 2) * Math.max(22, 360 / count);
         const missileCrit = stats.critChance > 0 && Math.random() < stats.critChance;
         this.playerBullets.acquire(
           px + (i - 3.5) * 7,
@@ -2941,9 +2954,10 @@ export class GameScene extends Phaser.Scene {
   private performNuke(): void {
     const state = saveManager.getState();
     const stats = this.abilityStats('nuke');
-    const bossSlice = Math.min(0.4, 0.2 + (stats.level - 1) * 0.04);
-    const chainMs = 5000 + (stats.level - 1) * 800;
-    const falloutMs = 18000 + (stats.level - 1) * 3000;
+    const nuke = getNukeLevelValues(stats.level);
+    const bossSlice = nuke.bossSlice;
+    const chainMs = nuke.chainMs;
+    const falloutMs = nuke.falloutMs;
     const falloutRadius = 132 * stats.radiusMult;
     if (this.mode === 'classic') {
       state.stats.totalNukesUsed += 1;

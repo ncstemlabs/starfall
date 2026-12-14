@@ -3606,12 +3606,12 @@ body,
   border-color: #f8fafc;
   box-shadow: 0 0 5px var(--card-accent, var(--accent-cyan));
 }
-.power-stat-tag {
-  margin-left: auto;
+.power-now {
   font-family: var(--font-pixel-body);
-  font-size: 0.64rem;
-  color: #94a3b8;
-  white-space: nowrap;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
 }
 .power-next {
   display: flex;
@@ -3649,6 +3649,16 @@ body,
 }
 .upgrade-btn:not(:disabled):hover { background: #3f3009; border-color: #fde68a; }
 .upgrade-btn:disabled { opacity: 0.45; }
+.upgrade-btn.is-confirming {
+  background: #7c2d12;
+  border-color: #fb923c;
+  color: #ffedd5;
+  animation: confirmPulse 0.8s steps(2, end) infinite;
+}
+@keyframes confirmPulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.35); }
+}
 .power-max-tag {
   display: inline-flex;
   align-items: center;
@@ -3738,8 +3748,6 @@ html.is-pseudo-fullscreen #ui-layer {
   background: rgba(2, 6, 23, 0.85);
   border: 1px solid #334155;
 }
-.hud-icon-btn.is-on { border-color: var(--accent-cyan); background: #0c4a6e; color: #e0f2fe; }
-
 /* ============================================================
    DEVICE TIDY — one layout that holds together everywhere
    ============================================================ */
@@ -3758,7 +3766,6 @@ html.is-pseudo-fullscreen #ui-layer {
 .scroll-pane { padding-left: 1px; padding-right: 1px; }
 
 @media (max-width: 480px) {
-  .power-stat-tag { display: none; }
   .power-pips { gap: 2px; }
   .power-pip { width: 7px; height: 7px; }
   .shop-card { padding: 9px; gap: 7px; }
@@ -3771,6 +3778,25 @@ html.is-pseudo-fullscreen #ui-layer {
   .subscreen-header .coin-counter { padding: 4px 6px; }
   .hud-right-group { gap: 3px; }
   .hud-coin-mini { padding: 3px 5px; }
+}
+
+@media (max-width: 400px) {
+  /* The title gets a full row instead of being squeezed to zero width. */
+  .subscreen-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    gap: 4px;
+  }
+  .subscreen-title {
+    order: 3;
+    flex: 1 0 100%;
+    font-size: 0.6rem;
+    text-align: left;
+    padding-left: 2px;
+  }
+  .subscreen-tools { margin-left: auto; }
+  .px-btn-home span { display: none; }
+  .px-btn-home { width: 30px; padding: 4px; justify-content: center; }
 }
 
 @media (max-width: 360px) {

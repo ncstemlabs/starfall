@@ -5,7 +5,8 @@ import {
   getAbilityLevelStats,
   getAbilityMaxLevel,
   getAbilityNextTier,
-  getAbilityUpgradeCost
+  getAbilityUpgradeCost,
+  getNukeLevelValues
 } from '../data/abilities';
 import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements';
 import { BOSSES } from '../data/bosses';
@@ -24,6 +25,7 @@ import { ADVENTURE_SECTORS, ADVENTURE_WAVES_PER_SECTOR, getSectorDef, sectorBoss
 import { CODEX_ENTRIES } from '../data/codex';
 import { CodexPanel } from './CodexPanel';
 import {
+  AbilityConfig,
   AbilityId,
   ControlAction,
   DEFAULT_KEY_BINDINGS,
@@ -92,6 +94,8 @@ export class HubController {
   private previewCosmeticId: string;
   private confirmReset = false;
   private rebindingAction: ControlAction | null = null;
+  /** Expensive power levels ask for a second click before they spend. */
+  private pendingUpgradeId: string | null = null;
   private rebindHandler: ((e: KeyboardEvent) => void) | null = null;
   private readonly onPlay: () => void;
   private readonly onStartTraining: (cfg: TrainingConfig) => void;
@@ -171,7 +175,7 @@ export class HubController {
     if (!this.fsKeyHandler) {
       // F works on desktop and any device with a keyboard.
       this.fsKeyHandler = (e: KeyboardEvent) => {
-        if (e.code !== 'KeyF' || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         const el = e.target as HTMLElement | null;
         if (el && el.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (this.rebindingAction) return;
@@ -308,9 +312,9 @@ export class HubController {
             <div class="subscreen-tools">
               <button type="button" id="hub-home-btn" class="px-btn px-btn-back px-btn-home" title="Main page" aria-label="Return to main page">${HOME_ICON}<span>MAIN</span></button>
               <button type="button" class="hud-icon-btn" data-fs-toggle="true" data-fs-icon-only="true" aria-label="Fullscreen" title="Fullscreen (F)">${isFullscreen() ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}</button>
-              <div class="coin-counter" aria-label="Coin balance">
+              <div class="coin-counter" aria-label="Coin balance" title="${state.coins.toLocaleString()} coins">
                 ${UI_ICONS.coin}
-                <span>${state.coins.toLocaleString()}</span>
+                <span>${formatCoins(state.coins)}</span>
               </div>
             </div>
           </header>
@@ -366,6 +370,7 @@ export class HubController {
             this.openTrainingTab();
             return;
           }
+          this.pendingUpgradeId = null;
           this.activeTab = tab;
           this.confirmReset = false;
           this.render(false);
@@ -891,6 +896,36 @@ export class HubController {
     return `<section class="scroll-pane shop-grid">${html}</section>`;
   }
 
+  /** "CURRENT" line under the level pips, so the card shows real level values. */
+  private abilityNowLabel(ab: AbilityConfig, stats: ReturnType<typeof getAbilityLevelStats>): string {
+    const parts: string[] = [];
+    const counts: Partial<Record<AbilityId, { base: number; unit: string }>> = {
+      plasmaOrbital: { base: 1, unit: 'DRONE' },
+      charms: { base: 2, unit: 'CHARM' },
+      minefield: { base: 3, unit: 'MINE' },
+      missileBarrage: { base: 8, unit: 'MISSILE' },
+      starfallRain: { base: 8, unit: 'METEOR' },
+      rearGuard: { base: 2, unit: 'BARREL' },
+      doubleShot: { base: 2, unit: 'STREAM' },
+      tripleSpread: { base: 5, unit: 'BOLT' }
+    };
+    const count = counts[ab.id];
+    if (count) {
+      const total = count.base + stats.countAdd;
+      parts.push(`${total} ${count.unit}${total === 1 ? '' : 'S'}`);
+    }
+    if (ab.id === 'nuke') {
+      const nuke = getNukeLevelValues(stats.level);
+      parts.push(`CHAIN ${(nuke.chainMs / 1000).toFixed(1)}S`);
+      parts.push(`FALLOUT ${Math.round(nuke.falloutMs / 1000)}S`);
+      parts.push(`BOSS ${Math.round(nuke.bossSlice * 100)}%`);
+    } else {
+      parts.push(`DUR ${((ab.durationMs * stats.durationMult) / 1000).toFixed(1)}S`);
+      if (stats.damageMult > 1.001) parts.push(`DMG ×${stats.damageMult.toFixed(2)}`);
+    }
+    return parts.join(' • ');
+  }
+
   private renderAbilities(): string {
     const state = saveManager.getState();
     const ship = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
@@ -908,6 +943,8 @@ export class HubController {
       const nextCost = unlocked ? getAbilityUpgradeCost(ab, level) : 0;
       const maxed = unlocked && level >= maxLevel;
       const canUpgrade = Boolean(nextTier) && waveMet && state.coins >= nextCost;
+      const needsConfirm =
+        nextCost >= 500000 && this.pendingUpgradeId === ab.id;
 
       let stateClass = 'state-locked-poor';
       if (equipped) stateClass = 'state-selected';
@@ -933,9 +970,9 @@ export class HubController {
             </button>`;
         const upgradeAction = maxed
           ? `<span class="power-max-tag">MAX LEVEL ${maxLevel}</span>`
-          : `<button class="item-btn upgrade-btn" data-upgrade-ability="${ab.id}" ${canUpgrade ? '' : 'disabled'}>
+          : `<button class="item-btn upgrade-btn ${needsConfirm ? 'is-confirming' : ''}" data-upgrade-ability="${ab.id}" ${canUpgrade ? '' : 'disabled'}>
               <span class="mini-coin"></span>
-              <span>${formatCoins(nextCost)} • LV ${level + 1}</span>
+              <span>${needsConfirm ? `CONFIRM ${formatCoins(nextCost)}` : `${formatCoins(nextCost)} • LV ${level + 1}`}</span>
             </button>`;
         actionHtml = `${upgradeAction}${equipAction}`;
       }
@@ -951,7 +988,7 @@ export class HubController {
               <span class="ability-card-icon">${ABILITY_ICONS[ab.id]}</span>
               <div>
                 <h3>${ab.name}</h3>
-                <span class="role-badge">CD ${(ab.cooldownMs / 1000).toFixed(0)}S • DUR ${(ab.durationMs / 1000).toFixed(1)}S</span>
+                <span class="role-badge">CD ${((ab.cooldownMs * levelStats.cooldownMult) / 1000).toFixed(0)}S • DUR ${((ab.durationMs * levelStats.durationMult) / 1000).toFixed(1)}S</span>
               </div>
             </div>
             <span class="status-tag">${equipped ? 'EQUIPPED' : unlocked ? 'OWNED' : 'LOCKED'}</span>
@@ -960,8 +997,8 @@ export class HubController {
           <div class="power-level-row">
             <span class="power-level-badge">LV ${Math.max(level, 0)}/${maxLevel}</span>
             <span class="power-pips" aria-hidden="true">${pips}</span>
-            ${unlocked ? `<span class="power-stat-tag">DMG ×${levelStats.damageMult.toFixed(2)}</span>` : ''}
           </div>
+          ${unlocked ? `<div class="power-now">${this.abilityNowLabel(ab, levelStats)}</div>` : ''}
           ${
             nextTier
               ? `<div class="power-next">
@@ -2142,6 +2179,7 @@ export class HubController {
         state.coins -= abCfg.cost;
         state.unlockedAbilities.push(abCfg.id);
         state.abilityLevels[abCfg.id] = 1;
+        this.pendingUpgradeId = null;
         const currentShip = SHIPS.find((s) => s.id === state.selectedShipId) ?? SHIPS[0];
         if (state.equippedAbilities.length < currentShip.abilitySlots) {
           state.equippedAbilities.push(abCfg.id);
@@ -2165,6 +2203,15 @@ export class HubController {
         if (level >= maxLevel) return;
         const cost = getAbilityUpgradeCost(abCfg, level);
         if (cost <= 0 || state.coins < cost) return;
+
+        // A 500K+ purchase takes two clicks. One stray tap never spends it.
+        if (cost >= 500000 && this.pendingUpgradeId !== abCfg.id) {
+          this.pendingUpgradeId = abCfg.id;
+          soundEngine.playClick();
+          this.render();
+          return;
+        }
+        this.pendingUpgradeId = null;
 
         state.coins -= cost;
         state.abilityLevels[abCfg.id] = level + 1;

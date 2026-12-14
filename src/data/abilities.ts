@@ -25,7 +25,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'doubleShot',
     shortName: 'Twin Split',
     name: 'Twin Splitter',
-    description: 'Fires parallel dual plasma streams for 9s.',
+    description: 'Fires parallel plasma streams for a short burst.',
     cost: 400,
     durationMs: 9000,
     cooldownMs: 16000,
@@ -44,7 +44,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'tripleSpread',
     shortName: 'Nova Fan',
     name: 'Nova Fan',
-    description: 'Fires a 5-way plasma fan at reduced damage per bolt for 7s.',
+    description: 'Fires a plasma fan at reduced damage per bolt.',
     cost: 850,
     durationMs: 7000,
     cooldownMs: 19000,
@@ -101,7 +101,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'nanoRepair',
     shortName: 'Nano Fix',
     name: 'Nano Swarm',
-    description: 'Instantly restores 30% Hull HP and 35% Shield with a repair pulse.',
+    description: 'Instantly restores Hull and Shield with a repair pulse.',
     cost: 1700,
     durationMs: 600,
     cooldownMs: 28000,
@@ -220,7 +220,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'plasmaOrbital',
     shortName: 'Orbital',
     name: 'Orbital Drones',
-    description: 'Deploys one orbiting drone that auto-fires at enemies and bullets for 6s.',
+    description: 'Deploys orbiting drones that auto-fire at enemies and bullets.',
     cost: 4200,
     durationMs: 6000,
     cooldownMs: 24000,
@@ -260,7 +260,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'missileBarrage',
     shortName: 'Seekers',
     name: 'Seeker Swarm',
-    description: 'Launches 8 homing micro-missiles that track enemies, turrets, and bosses.',
+    description: 'Launches homing micro-missiles that track enemies, turrets and bosses.',
     cost: 5000,
     durationMs: 900,
     cooldownMs: 24000,
@@ -280,7 +280,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'starfallRain',
     shortName: 'Starfall',
     name: 'Starfall Rain',
-    description: 'Calls down 8 blazing meteor-plasma lances across the entire sector.',
+    description: 'Calls down blazing meteor-plasma lances across the sector.',
     cost: 6500,
     durationMs: 1100,
     cooldownMs: 30000,
@@ -380,7 +380,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'rearGuard',
     shortName: 'Aft Battery',
     name: 'Aft Battery',
-    description: 'Links a rear turret to your hull. It fires behind you for 8s.',
+    description: 'Links rear turrets to your hull. They fire behind you.',
     cost: 3400,
     durationMs: 8000,
     cooldownMs: 22000,
@@ -420,7 +420,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'minefield',
     shortName: 'Mines',
     name: 'Minefield',
-    description: 'Drops 3 proximity mines that blast hulls and enemy shots for 9s.',
+    description: 'Drops proximity mines that blast hulls and enemy shots.',
     cost: 4000,
     durationMs: 9000,
     cooldownMs: 24000,
@@ -440,7 +440,7 @@ export const ABILITIES: AbilityConfig[] = [
     id: 'charms',
     shortName: 'Charms',
     name: 'Warding Charms',
-    description: 'Two glowing charms orbit your hull and cut any hull they touch for 8s.',
+    description: 'Glowing charms orbit your hull and cut any hull they touch.',
     cost: 5200,
     durationMs: 8000,
     cooldownMs: 24000,
@@ -451,7 +451,7 @@ export const ABILITIES: AbilityConfig[] = [
       t(A[0], 'Third Charm', '+1 charm', { countAdd: 1 }),
       t(A[1], 'Wide Orbit', '+25% orbit radius', { radiusMult: 1.25 }),
       t(A[2], 'Sharp Charms', '+35% contact damage', { damageMult: 1.35 }),
-      t(A[3], 'Warding Orbit', 'Charms now destroy enemy shots', { powerMult: 1.15 }),
+      t(A[3], 'Warding Orbit', 'Charms now destroy enemy shots'),
       t(A[4], 'Fourth Charm', '+1 charm, faster orbit', { countAdd: 1 }),
       t(A[5], 'Halo Storm', '+50% damage, +30% time', { damageMult: 1.5, durationMult: 1.3 })
     ]
@@ -468,13 +468,29 @@ export const ABILITIES: AbilityConfig[] = [
     accentColor: '#facc15',
     unlockWave: 12,
     tiers: [
-      t(N[0], 'Bigger Sun', '+4% boss damage, +25% fallout size', { damageMult: 1.1, radiusMult: 1.25 }),
+      t(N[0], 'Bigger Sun', '+4% boss damage, +25% fallout size', { radiusMult: 1.25 }),
       t(N[1], 'Long Chain', '+0.8s chain, +3s fallout', { powerMult: 1.15 }),
       t(N[2], 'Deep Fallout', '+3s fallout, +25% size', { radiusMult: 1.25 }),
-      t(N[3], 'Final Sun', '+8% boss damage, +0.8s chain', { damageMult: 1.2, powerMult: 1.25 })
+      t(N[3], 'Final Sun', '+8% boss damage, +0.8s chain')
     ]
   }
 ];
+
+/** Shared NUKE level curve, used by combat and by the shop card. */
+export function getNukeLevelValues(rawLevel: number): {
+  level: number;
+  bossSlice: number;
+  chainMs: number;
+  falloutMs: number;
+} {
+  const level = Math.max(1, Math.min(5, Math.floor(rawLevel)));
+  return {
+    level,
+    bossSlice: Math.min(0.4, 0.2 + (level - 1) * 0.04),
+    chainMs: 5000 + (level - 1) * 800,
+    falloutMs: 18000 + (level - 1) * 3000
+  };
+}
 
 export interface AbilityLevelStats {
   level: number;
