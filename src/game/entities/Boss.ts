@@ -16,6 +16,8 @@ const BOSS_PATTERNS: Record<BossId, BossPattern[]> = {
   voidRegent: ['burst', 'aimed', 'cross', 'ring', 'stream'],
   alienKing: ['fan', 'cross', 'wall', 'spiral'],
   ancientOne: ['ring', 'spiral', 'wall', 'burst', 'cross', 'aimed'],
+  seraph: ['ring', 'stream', 'wall', 'burst'],
+  chronarch: ['cross', 'spiral', 'burst', 'wall', 'ring'],
   leviathan: ['fan', 'wall', 'ring', 'spiral', 'burst', 'cross']
 };
 
@@ -58,6 +60,8 @@ const BOSS_MOVE_PROFILES: Record<BossId, BossMoveProfile> = {
   voidRegent: { aggression: 0.85, speed: 1.15, patterns: ['figure8', 'dash', 'sweep', 'strafe'] },
   alienKing: { aggression: 0.55, speed: 1, patterns: ['sine', 'strafe', 'orbit', 'dash'] },
   ancientOne: { aggression: 0.3, speed: 1.15, patterns: ['lissajous', 'retreat', 'figure8', 'orbit', 'dash'] },
+  seraph: { aggression: 0.5, speed: 1.05, patterns: ['figure8', 'sweep', 'orbit', 'dash'] },
+  chronarch: { aggression: 0.35, speed: 1, patterns: ['lissajous', 'orbit', 'retreat', 'sine'] },
   leviathan: { aggression: 0.8, speed: 0.8, patterns: ['sweep', 'strafe', 'dash', 'retreat'] }
 };
 
@@ -72,6 +76,8 @@ const BOSS_MOVEMENT: Record<BossId, BossMovement> = {
   voidRegent: { style: 'figure8', amp: 0.42, freq: 1.4, hover: 126, bob: 12, bobFreq: 2.4, yAmp: 0.14 },
   alienKing: { style: 'sine', amp: 0.3, freq: 1.15, hover: 132, bob: 20, bobFreq: 2.0, yAmp: 0.05 },
   ancientOne: { style: 'lissajous', amp: 0.36, freq: 0.9, hover: 138, bob: 16, bobFreq: 1.4, yAmp: 0.16 },
+  seraph: { style: 'figure8', amp: 0.32, freq: 1.15, hover: 126, bob: 22, bobFreq: 2.4, yAmp: 0.12 },
+  chronarch: { style: 'lissajous', amp: 0.34, freq: 0.8, hover: 134, bob: 14, bobFreq: 1.3, yAmp: 0.14 },
   leviathan: { style: 'sweep', amp: 0.26, freq: 0.75, hover: 150, bob: 10, bobFreq: 1.2, yAmp: 0.06 }
 };
 

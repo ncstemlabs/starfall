@@ -44,6 +44,8 @@ import {
   isFullscreen,
   isFullscreenSupported,
   subscribeFullscreen,
+  fullscreenHint,
+  needsHomeScreenFullscreen,
   toggleFullscreen
 } from './fullscreen';
 
@@ -524,6 +526,7 @@ export class HubController {
       : `SECTOR ${adv.sector}/5 • ${adv.wave > ADVENTURE_WAVES_PER_SECTOR ? 'BOSS' : `WAVE ${Math.min(adv.wave, ADVENTURE_WAVES_PER_SECTOR)}/${ADVENTURE_WAVES_PER_SECTOR}`}`;
     const fsSupported = isFullscreenSupported();
     const fsActive = isFullscreen();
+    const homeScreenFs = needsHomeScreenFullscreen();
 
     return `
       <section class="landing-screen">
@@ -563,9 +566,9 @@ export class HubController {
             <button type="button" id="landing-hub-btn" class="px-btn">ENTER HUB</button>
           </div>
           <button type="button" class="px-btn landing-fs-btn ${fsActive ? 'is-on' : ''}" data-fs-toggle="true" aria-pressed="${fsActive}">
-            ${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${fsActive ? 'EXIT FULLSCREEN' : 'FULLSCREEN'}</span>
+            ${fsActive ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter}<span>${fsActive ? 'EXIT FULLSCREEN' : homeScreenFs ? 'TRUE FULLSCREEN' : 'FULLSCREEN'}</span>
           </button>
-          <p class="landing-fs-hint">Fullscreen works on phone, tablet and desktop.</p>
+          <p class="landing-fs-hint">${fullscreenHint()}</p>
         </div>
 
         <footer class="landing-footer">
@@ -916,7 +919,8 @@ export class HubController {
       starfallRain: { base: 8, unit: 'METEOR' },
       rearGuard: { base: 2, unit: 'BARREL' },
       doubleShot: { base: 2, unit: 'STREAM' },
-      tripleSpread: { base: 5, unit: 'BOLT' }
+      tripleSpread: { base: 5, unit: 'BOLT' },
+      arcWeb: { base: 4, unit: 'JUMP' }
     };
     const count = counts[ab.id];
     if (count) {
@@ -928,6 +932,11 @@ export class HubController {
       parts.push(`CHAIN ${(nuke.chainMs / 1000).toFixed(1)}S`);
       parts.push(`FALLOUT ${Math.round(nuke.falloutMs / 1000)}S`);
       parts.push(`BOSS ${Math.round(nuke.bossSlice * 100)}%`);
+    } else if (ab.damageModel === 'percentMaxHp') {
+      parts.push(`${(stats.percentMaxHp * 100).toFixed(1)}% MAX HP`);
+      // The combat helper caps one boss hit at 6% of its total health.
+      parts.push(`BOSS ${Math.min(6, stats.percentMaxHp * stats.bossPercentFactor * 100).toFixed(1)}%`);
+      parts.push(`DUR ${((ab.durationMs * stats.durationMult) / 1000).toFixed(1)}S`);
     } else {
       switch (ab.id) {
         case 'nanoRepair':
@@ -1082,7 +1091,7 @@ export class HubController {
         </div>
         <div class="power-explain panel-card">
           <strong>POWER LEVELS</strong>
-          <span>Buy the same power again to unlock a new effect. Level 2 starts at 10K and the price climbs to 1.5M for the final NUKE level.</span>
+          <span>Buy the same power again to unlock a new effect. Level 2 starts at 10K for standard powers and 18K for heavy powers. The final NUKE level costs 1.5M.</span>
         </div>
         <div class="shop-grid">${html}</div>
       </section>

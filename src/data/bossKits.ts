@@ -122,6 +122,20 @@ export const BOSS_KITS: Record<BossId, BossPhaseKit[]> = {
     { title: 'THE UNBOUND', abilities: ['fracture', 'decoys', 'turret', 'rapid', 'kamikaze'] },
     { title: 'THE END OF TIME', abilities: ['fracture', 'kamikaze', 'gravity', 'rapid', 'zone'] }
   ],
+  seraph: [
+    { title: 'THE CHOIR', abilities: ['wall', 'rapid'] },
+    { title: 'THE HALO', abilities: ['barrier', 'wall', 'rapid'] },
+    { title: 'THE FALLING SUN', abilities: ['zone', 'teleport', 'rapid', 'wall'] },
+    { title: 'SERAPH UNBOUND', abilities: ['barrier', 'kamikaze', 'rapid', 'teleport'] },
+    { title: 'THE LAST LIGHT', abilities: ['barrier', 'rapid', 'kamikaze', 'wall', 'zone'] }
+  ],
+  chronarch: [
+    { title: 'THE HOURGLASS', abilities: ['gravity', 'zone'] },
+    { title: 'THE FIRST SECOND', abilities: ['teleport', 'wall'] },
+    { title: 'THE REWIND', abilities: ['decoys', 'rapid', 'gravity'] },
+    { title: 'THE PARADOX', abilities: ['barrier', 'zone', 'rapid', 'teleport'] },
+    { title: 'END OF TIME', abilities: ['gravity', 'kamikaze', 'rapid', 'barrier', 'decoys'] }
+  ],
   leviathan: [
     { title: 'INITIAL ASSAULT', abilities: ['wall'] },
     { title: 'TURRET DEPLOYMENT', abilities: ['turret'] },

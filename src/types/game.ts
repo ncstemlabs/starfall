@@ -38,7 +38,10 @@ export type AbilityId =
   | 'rearGuard'
   | 'vampiricRounds'
   | 'minefield'
-  | 'charms';
+  | 'charms'
+  | 'arcWeb'
+  | 'eventHorizon'
+  | 'voidTether';
 
 export type TurretTypeId = 'pulse' | 'laser' | 'spread' | 'plasma';
 
@@ -94,6 +97,8 @@ export type BossId =
   | 'voidRegent'
   | 'alienKing'
   | 'ancientOne'
+  | 'seraph'
+  | 'chronarch'
   | 'leviathan';
 
 export type PowerUpType =
@@ -239,6 +244,9 @@ export interface AbilityTier {
   laser?: boolean;
 }
 
+/** How a power deals its damage. */
+export type AbilityDamageModel = 'flat' | 'percentMaxHp';
+
 export interface AbilityConfig {
   id: AbilityId;
   name: string;
@@ -253,6 +261,12 @@ export interface AbilityConfig {
   unlockWave?: number;
   /** Levels 2..N. Each entry adds a new effect on top of the base power. */
   tiers?: AbilityTier[];
+  /** Percent-health powers scale with the target, not with your gun. */
+  damageModel?: AbilityDamageModel;
+  /** Share of a hull's max health at level 1, e.g. 0.12 for 12%. */
+  percentMaxHp?: number;
+  /** Boss share of the same percent. Bosses never erase in one cast. */
+  bossPercentFactor?: number;
 }
 
 export interface EnemyConfig {

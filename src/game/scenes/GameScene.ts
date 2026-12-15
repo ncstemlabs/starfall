@@ -69,6 +69,7 @@ import { BossSpecialSet } from '../entities/BossSpecials';
 import { AbilityController } from '../systems/AbilityController';
 import { BackgroundRenderer } from '../systems/BackgroundRenderer';
 import { ObjectPool } from '../systems/ObjectPool';
+import { percentBossDamage, percentHullDamage, percentTurretDamage } from '../systems/percentDamage';
 import { FormationKind, WaveManager } from '../systems/WaveManager';
 import { Announcer } from '../../ui/Announcer';
 import { isSuperbossMilestone, SUPERBOSS } from '../../data/superboss';
@@ -289,6 +290,13 @@ export class GameScene extends Phaser.Scene {
   private charmSprites: Phaser.GameObjects.Sprite[] = [];
   private charmAngle = 0;
   private charmTickMs = 0;
+
+  // Void Tether (voidTether ability): a drain beam on the toughest target.
+  private tetherGfx: Phaser.GameObjects.Graphics | null = null;
+  private tetherTarget: Enemy | Boss | null = null;
+  private tetherIsBoss = false;
+  private tetherRemainingMs = 0;
+  private tetherTickMs = 0;
 
   /** Power level per equipped ability, copied from the save at run start. */
   private abilityLevels: Partial<Record<AbilityId, number>> = {};
@@ -623,6 +631,12 @@ export class GameScene extends Phaser.Scene {
     );
     this.charmAngle = 0;
     this.charmTickMs = 0;
+
+    this.tetherGfx = this.add.graphics().setDepth(11);
+    this.tetherTarget = null;
+    this.tetherIsBoss = false;
+    this.tetherRemainingMs = 0;
+    this.tetherTickMs = 0;
 
     this.playerBullets = new ObjectPool<Projectile>(
       () => new Projectile(this),
@@ -1342,6 +1356,7 @@ export class GameScene extends Phaser.Scene {
     this.updatePlayerLaserBeam(dtMs);
     this.updateOrbitalDrones(dtMs);
     this.updateCharms(dtMs);
+    this.updateVoidTether(dtMs);
     this.updateMines(dtMs);
 
     // Wave spawning & transition, or free-play spawning in training.
@@ -1849,6 +1864,286 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Arc Web: lightning that leaps between hulls and takes a share of max
+   * health from each one. The chain picks the nearest target each jump.
+   */
+  private castArcWeb(px: number, py: number): void {
+    const stats = this.abilityStats('arcWeb');
+    const jumps = 4 + stats.countAdd;
+    const targets: Array<{ x: number; y: number; hit: () => void }> = [];
+
+    this.enemies.forEachActive((enemy) => {
+      if (!enemy.active) return;
+      targets.push({
+        x: enemy.sprite.x,
+        y: enemy.sprite.y,
+        hit: () =>
+          this.damageEnemy(enemy, percentHullDamage(enemy.maxHp, enemy.hp, stats.percentMaxHp), true)
+      });
+    });
+    this.turrets.forEachActive((turret) => {
+      if (!turret.active) return;
+      targets.push({
+        x: turret.sprite.x,
+        y: turret.sprite.y,
+        hit: () =>
+          this.damageTurret(
+            turret,
+            percentTurretDamage(turret.maxHp, turret.hp, stats.percentMaxHp)
+          )
+      });
+    });
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      targets.push({
+        x: boss.sprite.x,
+        y: boss.sprite.y,
+        hit: () =>
+          this.damageBoss(
+            percentBossDamage(boss.maxHp, stats.percentMaxHp, stats.bossPercentFactor),
+            boss
+          )
+      });
+    }
+
+    const chain: typeof targets = [];
+    let fromX = px;
+    let fromY = py;
+    while (chain.length < jumps && targets.length > 0) {
+      let bestIndex = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < targets.length; i++) {
+        const dist = Math.hypot(targets[i].x - fromX, targets[i].y - fromY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIndex = i;
+        }
+      }
+      const [next] = targets.splice(bestIndex, 1);
+      chain.push(next);
+      fromX = next.x;
+      fromY = next.y;
+    }
+
+    const gfx = this.add.graphics().setDepth(12);
+    let ax = px;
+    let ay = py;
+    for (const point of chain) {
+      const midX = (ax + point.x) / 2 + Phaser.Math.Between(-14, 14);
+      const midY = (ay + point.y) / 2 + Phaser.Math.Between(-14, 14);
+      gfx.lineStyle(6, 0x4ade80, 0.28);
+      gfx.lineBetween(ax, ay, midX, midY);
+      gfx.lineBetween(midX, midY, point.x, point.y);
+      gfx.lineStyle(2, 0xd9f99d, 1);
+      gfx.lineBetween(ax, ay, midX, midY);
+      gfx.lineBetween(midX, midY, point.x, point.y);
+      ax = point.x;
+      ay = point.y;
+    }
+    this.time.delayedCall(340, () => gfx.destroy());
+
+    chain.forEach((point) => {
+      point.hit();
+      this.spawnBurst(point.x, point.y, 0xa3e635, 5);
+    });
+    this.triggerShockwave(px, py, 0xa3e635);
+    this.showChallengeBanner(
+      'ARC WEB',
+      chain.length > 0
+        ? `${chain.length} target${chain.length === 1 ? '' : 's'} • ${(stats.percentMaxHp * 100).toFixed(0)}% max health`
+        : 'No target in reach.',
+      1900,
+      '#a3e635'
+    );
+  }
+
+  /**
+   * Event Horizon: one collapsing point. It eats enemy fire, drags hulls
+   * inward and removes a share of their health.
+   */
+  private castEventHorizon(px: number, py: number): void {
+    const stats = this.abilityStats('eventHorizon');
+    const radius = 250 * stats.radiusMult;
+    const reach = radius * 1.25;
+    const gx = Phaser.Math.Clamp(px, radius * 0.55, this.scale.width - radius * 0.55);
+    const gy = Phaser.Math.Clamp(py - 150, radius * 0.5, this.scale.height * 0.62);
+
+    const ring = this.add
+      .circle(gx, gy, radius, 0x4c1d95, 0.16)
+      .setStrokeStyle(3, 0xc4b5fd, 0.9)
+      .setDepth(7);
+    this.tweens.add({
+      targets: ring,
+      scale: { from: 0.35, to: 0.98 },
+      alpha: { from: 1, to: 0 },
+      duration: 650,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy()
+    });
+    const core = this.add.circle(gx, gy, 26, 0xede9fe, 0.9).setDepth(7);
+    this.tweens.add({
+      targets: core,
+      scale: { from: 1.6, to: 0.1 },
+      alpha: { from: 1, to: 0 },
+      duration: 520,
+      onComplete: () => core.destroy()
+    });
+
+    this.enemyBullets.forEachActive((b) => {
+      if (Math.hypot(b.sprite.x - gx, b.sprite.y - gy) <= reach) b.deactivate();
+    });
+
+    let hit = 0;
+    this.enemies.forEachActive((enemy) => {
+      if (!enemy.active) return;
+      const dist = Math.hypot(enemy.sprite.x - gx, enemy.sprite.y - gy);
+      if (dist > reach) return;
+      const pull = (1 - Math.min(1, dist / reach)) * 0.6;
+      enemy.sprite.x = Phaser.Math.Clamp(
+        enemy.sprite.x + (gx - enemy.sprite.x) * pull,
+        18,
+        this.scale.width - 18
+      );
+      enemy.sprite.y = Phaser.Math.Clamp(
+        enemy.sprite.y + (gy - enemy.sprite.y) * pull,
+        40,
+        this.scale.height - 40
+      );
+      this.damageEnemy(enemy, percentHullDamage(enemy.maxHp, enemy.hp, stats.percentMaxHp), true);
+      this.spawnBurst(enemy.sprite.x, enemy.sprite.y, 0x8b5cf6, 4);
+      hit += 1;
+    });
+    this.turrets.forEachActive((turret) => {
+      if (!turret.active) return;
+      if (Math.hypot(turret.sprite.x - gx, turret.sprite.y - gy) > reach) return;
+      this.damageTurret(turret, percentTurretDamage(turret.maxHp, turret.hp, stats.percentMaxHp));
+    });
+    for (const rt of this.bossRuntimes) {
+      const boss = rt.boss;
+      if (!boss.active) continue;
+      if (Math.hypot(boss.sprite.x - gx, boss.sprite.y - gy) > reach + boss.radius) continue;
+      this.damageBoss(
+        percentBossDamage(boss.maxHp, stats.percentMaxHp, stats.bossPercentFactor),
+        boss
+      );
+      hit += 1;
+    }
+
+    this.triggerShockwave(gx, gy, 0x8b5cf6);
+    this.showChallengeBanner(
+      'EVENT HORIZON',
+      hit > 0
+        ? `${hit} hull${hit === 1 ? '' : 's'} crushed • enemy fire eaten`
+        : 'The point collapses. No hull was inside.',
+      2100,
+      '#8b5cf6'
+    );
+  }
+
+  private castVoidTether(): void {
+    const stats = this.abilityStats('voidTether');
+    const slot = this.abilities.slots.find((s) => s.id === 'voidTether');
+    this.tetherRemainingMs =
+      slot?.activeRemainingMs ??
+      Math.round(getAbilityConfig('voidTether').durationMs * stats.durationMult);
+    this.tetherTickMs = 0;
+    this.tetherTarget = null;
+    this.pickTetherTarget();
+    this.triggerShockwave(this.player.sprite.x, this.player.sprite.y, 0x2dd4bf);
+    this.showChallengeBanner(
+      'VOID TETHER',
+      this.tetherTarget
+        ? `${(stats.percentMaxHp * 100).toFixed(1)}% max health per tick • shield fed`
+        : 'No target. The beam waits for one.',
+      2100,
+      '#2dd4bf'
+    );
+  }
+
+  /** Bosses are picked first; otherwise the fattest hull on screen. */
+  private pickTetherTarget(): void {
+    const boss = this.bossRuntimes.find((rt) => rt.boss.active)?.boss ?? null;
+    if (boss) {
+      this.tetherTarget = boss;
+      this.tetherIsBoss = true;
+      return;
+    }
+    let best: Enemy | null = null;
+    let bestHp = -1;
+    for (const enemy of this.enemies.getActiveItems()) {
+      if (enemy.active && enemy.maxHp > bestHp) {
+        best = enemy;
+        bestHp = enemy.maxHp;
+      }
+    }
+    this.tetherTarget = best;
+    this.tetherIsBoss = false;
+  }
+
+  /** Draws and ticks the drain beam. Ticks four times per second. */
+  private updateVoidTether(dtMs: number): void {
+    const gfx = this.tetherGfx;
+    if (!gfx) return;
+    gfx.clear();
+    if (!this.abilities.isActive('voidTether') || this.tetherRemainingMs <= 0) {
+      this.tetherTarget = null;
+      return;
+    }
+    this.tetherRemainingMs = Math.max(0, this.tetherRemainingMs - dtMs);
+    const stats = this.abilityStats('voidTether');
+    const px = this.player.sprite.x;
+    const py = this.player.sprite.y;
+
+    if (!this.tetherTarget || !this.tetherTarget.active) {
+      this.pickTetherTarget();
+      this.tetherTickMs = 0;
+    }
+    const target = this.tetherTarget;
+    if (!target || !target.active) return;
+    const tx = target.sprite.x;
+    const ty = target.sprite.y;
+
+    gfx.lineStyle(6, 0x0f766e, 0.35);
+    gfx.lineBetween(px, py, tx, ty);
+    gfx.lineStyle(2, 0x2dd4bf, 0.95);
+    const segments = 7;
+    let lastX = px;
+    let lastY = py;
+    for (let i = 1; i <= segments; i++) {
+      const t = i / segments;
+      const wobble = i === segments ? 0 : Math.sin(this.time.now / 55 + i * 1.7) * 7;
+      const nx = px + (tx - px) * t + wobble;
+      const ny = py + (ty - py) * t + Math.cos(this.time.now / 65 + i * 1.3) * 7;
+      gfx.lineBetween(lastX, lastY, nx, ny);
+      lastX = nx;
+      lastY = ny;
+    }
+    gfx.lineStyle(2, 0x99f6e4, 1);
+    gfx.strokeCircle(tx, ty, 9 + Math.sin(this.time.now / 90) * 2);
+
+    this.tetherTickMs -= dtMs;
+    if (this.tetherTickMs > 0) return;
+    this.tetherTickMs = 500;
+
+    if (this.tetherIsBoss) {
+      const boss = target as Boss;
+      this.damageBoss(
+        percentBossDamage(boss.maxHp, stats.percentMaxHp, stats.bossPercentFactor),
+        boss
+      );
+    } else {
+      const enemy = target as Enemy;
+      this.damageEnemy(enemy, percentHullDamage(enemy.maxHp, enemy.hp, stats.percentMaxHp), true);
+    }
+    this.player.shield = Math.min(
+      this.player.maxShield,
+      this.player.shield + Math.round(this.player.maxShield * 0.02 * stats.powerMult)
+    );
+    this.spawnBurst(tx, ty, 0x2dd4bf, 4);
+  }
+
   private updatePlayerMovement(dtSec: number): void {
     let dx = 0;
     let dy = 0;
@@ -2335,6 +2630,12 @@ export class GameScene extends Phaser.Scene {
       this.triggerShockwave(px, py, 0xf472b6);
       this.spawnBurst(px, py, 0xf472b6, 18);
       this.showChallengeBanner('AFT BATTERY', `${barrels} rear barrels online.`, 2200, '#f472b6');
+    } else if (activated === 'arcWeb') {
+      this.castArcWeb(px, py);
+    } else if (activated === 'eventHorizon') {
+      this.castEventHorizon(px, py);
+    } else if (activated === 'voidTether') {
+      this.castVoidTether();
     } else if (activated === 'nuke') {
       this.performNuke();
     }
@@ -3887,7 +4188,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private damageEnemy(enemy: Enemy, amount: number): void {
+  private damageEnemy(enemy: Enemy, amount: number, ignoreArmor = false): void {
     if (!enemy.active) return;
     if (this.mode === 'training' && this.trainingConfig?.invulnerableEnemies) {
       enemy.flashHit();
@@ -3896,7 +4197,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const beforeHp = Math.max(0, enemy.hp);
-    const hullDamage = enemy.absorbDamage(amount * this.enemyArmorMult);
+    const hullDamage = enemy.absorbDamage(amount * (ignoreArmor ? 1 : this.enemyArmorMult));
     enemy.hp -= hullDamage;
     if (this.mode === 'timeAttack') {
       this.taDamageDealt += Math.round(Math.max(0, beforeHp - Math.max(0, enemy.hp)));

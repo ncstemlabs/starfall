@@ -457,6 +457,78 @@ export const ABILITIES: AbilityConfig[] = [
     ]
   },
   {
+    id: 'arcWeb',
+    shortName: 'Arc Web',
+    name: 'Arc Web',
+    description:
+      'Lightning leaps between hulls and burns a share of each target\'s health. Bosses take a bigger slice than your gun can.',
+    cost: 7500,
+    durationMs: 700,
+    cooldownMs: 26000,
+    keyHint: 'P3',
+    accentColor: '#a3e635',
+    unlockWave: 17,
+    damageModel: 'percentMaxHp',
+    percentMaxHp: 0.12,
+    bossPercentFactor: 0.25,
+    tiers: [
+      t(A[0], 'Chain Two', '+1 jump', { countAdd: 1 }),
+      t(A[1], 'Live Wire', '+25% health drain', { damageMult: 1.25 }),
+      t(A[2], 'Forked Web', '+1 jump, +10% drain', { countAdd: 1, damageMult: 1.1 }),
+      t(A[3], 'Static Lock', '-20% cooldown', { cooldownMult: 0.8 }),
+      t(A[4], 'Chain Four', '+2 jumps', { countAdd: 2 }),
+      t(A[5], 'Thunder Crown', '+40% drain, +1 jump', { damageMult: 1.4, countAdd: 1 })
+    ]
+  },
+  {
+    id: 'eventHorizon',
+    shortName: 'Horizon',
+    name: 'Event Horizon',
+    description:
+      'Collapses a point in space. Every hull inside loses a share of its health and all enemy fire is eaten.',
+    cost: 9000,
+    durationMs: 1400,
+    cooldownMs: 32000,
+    keyHint: 'P2',
+    accentColor: '#8b5cf6',
+    unlockWave: 26,
+    damageModel: 'percentMaxHp',
+    percentMaxHp: 0.22,
+    bossPercentFactor: 0.3,
+    tiers: [
+      t(A[0], 'Wider Collapse', '+25% radius', { radiusMult: 1.25 }),
+      t(A[1], 'Deep Pull', '+25% health drain', { damageMult: 1.25 }),
+      t(A[2], 'Heavy Core', '+30% radius', { radiusMult: 1.3 }),
+      t(A[3], 'Fast Collapse', '-20% cooldown', { cooldownMult: 0.8 }),
+      t(A[4], 'Crush Point', '+35% health drain', { damageMult: 1.35 }),
+      t(A[5], 'Final Singularity', '+50% radius, +25% drain', { radiusMult: 1.5, damageMult: 1.25 })
+    ]
+  },
+  {
+    id: 'voidTether',
+    shortName: 'Tether',
+    name: 'Void Tether',
+    description:
+      'Latches a drain beam onto the toughest target, burning its health and feeding your shield. Bosses are always picked first.',
+    cost: 11000,
+    durationMs: 6000,
+    cooldownMs: 28000,
+    keyHint: 'P4',
+    accentColor: '#2dd4bf',
+    unlockWave: 30,
+    damageModel: 'percentMaxHp',
+    percentMaxHp: 0.03,
+    bossPercentFactor: 0.12,
+    tiers: [
+      t(A[0], 'Long Tether', '+25% tether time', { durationMult: 1.25 }),
+      t(A[1], 'Deep Drain', '+30% health drain', { damageMult: 1.3 }),
+      t(A[2], 'Shield Feast', '+25% shield return', { powerMult: 1.25 }),
+      t(A[3], 'Fast Lock', '-20% cooldown', { cooldownMult: 0.8 }),
+      t(A[4], 'Crimson Drain', '+35% health drain', { damageMult: 1.35 }),
+      t(A[5], 'Eternal Tether', '+50% drain, +30% time', { damageMult: 1.5, durationMult: 1.3 })
+    ]
+  },
+  {
     id: 'nuke',
     shortName: 'NUKE',
     name: 'NUKE',
@@ -504,6 +576,10 @@ export interface AbilityLevelStats {
   critChance: number;
   powerMult: number;
   laser: boolean;
+  /** Effective share of max health for percent-health powers. 0 = flat. */
+  percentMaxHp: number;
+  /** Boss share of that percent. */
+  bossPercentFactor: number;
 }
 
 export function getAbilityConfig(id: AbilityId): AbilityConfig {
@@ -547,7 +623,9 @@ export function getAbilityLevelStats(id: AbilityId, rawLevel: number): AbilityLe
     countAdd: 0,
     critChance: 0,
     powerMult: 1,
-    laser: false
+    laser: false,
+    percentMaxHp: 0,
+    bossPercentFactor: 1
   };
 
   for (let i = 0; i < level - 1; i++) {
@@ -562,6 +640,11 @@ export function getAbilityLevelStats(id: AbilityId, rawLevel: number): AbilityLe
     stats.critChance += tier.critChance ?? 0;
     stats.powerMult *= tier.powerMult ?? 1;
     if (tier.laser) stats.laser = true;
+  }
+
+  if (cfg.damageModel === 'percentMaxHp') {
+    stats.percentMaxHp = (cfg.percentMaxHp ?? 0) * stats.damageMult;
+    stats.bossPercentFactor = cfg.bossPercentFactor ?? 0.3;
   }
 
   return stats;

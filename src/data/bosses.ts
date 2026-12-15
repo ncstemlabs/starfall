@@ -149,6 +149,38 @@ export const BOSSES: BossConfig[] = [
     coreColor: '#2dd4bf',
     patterns: ['ring', 'cross', 'burst', 'stream'], phases: 5, abilities: ['REALITY FRACTURE', 'Time dilation', 'Rapid fire', 'Formations'],
   },
+  {
+    id: 'seraph',
+    name: 'THE SERAPH',
+    title: 'Warden of the Burning Choir',
+    description:
+      'A six-winged engine of light. It sings rings of fire, dives through its own halo and raises a radiant barrier when wounded.',
+    waveMilestone: 60,
+    baseHp: 24000,
+    coinReward: 7200,
+    dropCount: 7,
+    primaryColor: '#f59e0b',
+    accentColor: '#fef3c7',
+    coreColor: '#22d3ee',
+    patterns: ['ring', 'stream', 'wall', 'burst'], phases: 4,
+    abilities: ['Halo Ring', 'Choir Wall', 'Seraph Dive', 'Radiant Barrier']
+  },
+  {
+    id: 'chronarch',
+    name: 'THE CHRONARCH',
+    title: 'Keeper of the Hourglass',
+    description:
+      'It stops time in pockets, rewinds its own wounds and splits into echoes. Every second you take from it, it takes back.',
+    waveMilestone: 70,
+    baseHp: 32000,
+    coinReward: 9200,
+    dropCount: 8,
+    primaryColor: '#14b8a6',
+    accentColor: '#a5f3fc',
+    coreColor: '#c084fc',
+    patterns: ['cross', 'spiral', 'burst', 'wall', 'ring'], phases: 4,
+    abilities: ['Hourglass Field', 'Time Rewind', 'Echo Split', 'Chrono Cross']
+  },
   SUPERBOSS
 ];
 
@@ -158,7 +190,7 @@ export function getBossById(id: BossId): BossConfig {
 
 /** Classic/Boss Rush only use the five classic bosses. Campaign bosses stay campaign-only. */
 export const CLASSIC_BOSSES: BossConfig[] = BOSSES.filter((b) =>
-  ['harbinger', 'devourer', 'eclipse', 'voidWarden', 'starbreaker'].includes(b.id)
+  ['harbinger', 'devourer', 'eclipse', 'voidWarden', 'starbreaker', 'seraph', 'chronarch'].includes(b.id)
 );
 
 export function getBossForWave(wave: number): BossConfig {

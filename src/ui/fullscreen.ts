@@ -1,11 +1,15 @@
 /**
  * Fullscreen helpers for every device.
  *
- * Desktop and Android browsers use the native Fullscreen API, with vendor
- * prefixes. iPhone Safari has no page fullscreen API, so the same button
- * switches to a CSS "immersive" mode: the arcade frame fills the viewport and
- * the browser chrome is as small as the browser allows. Every device therefore
- * gets a working fullscreen control, never a dead button.
+ * Desktop, Android and iPad use the real Fullscreen API. iPhone Safari has no
+ * page fullscreen API at all: only <video> can go fullscreen there, and the
+ * native video player would hide the game touch controls. So on an iPhone in
+ * Safari the button opens a short guide: add Starfall to the Home Screen, and
+ * the installed app opens with no URL box and no bottom bar. The same button
+ * also offers an immediate "immersive" mode that fills the visible screen.
+ *
+ * Every device therefore gets a control that does something real, and iPhone
+ * users get the only true edge-to-edge path that Apple allows.
  */
 
 export const FULLSCREEN_ICONS = {
@@ -15,6 +19,7 @@ export const FULLSCREEN_ICONS = {
 
 const PSEUDO_CLASS = 'is-pseudo-fullscreen';
 const CHANGE_EVENT = 'starfall-fullscreenchange';
+const GUIDE_ID = 'starfall-fs-guide';
 
 interface FullscreenDocument extends Document {
   webkitFullscreenElement?: Element | null;
@@ -38,7 +43,7 @@ function fullscreenDoc(): FullscreenDocument {
   return document as FullscreenDocument;
 }
 
-/** True when the browser has a real page fullscreen API. */
+/** True when this browser has a real page fullscreen API. */
 export function hasNativeFullscreen(): boolean {
   if (typeof document === 'undefined') return false;
   const doc = fullscreenDoc();
@@ -65,6 +70,40 @@ export function isFullscreen(): boolean {
   return Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement ?? doc.msFullscreenElement);
 }
 
+/** iPhone and iPod browsers run WebKit with no page fullscreen API. */
+export function isApplePhone(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  const iOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!iOS) return false;
+  // iPadOS reports a desktop UA but does support element fullscreen.
+  const touchMac = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return !touchMac;
+}
+
+/** A home-screen launch is already edge-to-edge. */
+export function isStandaloneApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return window.matchMedia('(display-mode: standalone)').matches || nav.standalone === true;
+}
+
+/**
+ * True when an iPhone Safari user can only reach real fullscreen by adding the
+ * app to the Home Screen.
+ */
+export function needsHomeScreenFullscreen(): boolean {
+  return isApplePhone() && !isStandaloneApp() && !hasNativeFullscreen();
+}
+
+/** One-line hint under the fullscreen button. */
+export function fullscreenHint(): string {
+  if (isStandaloneApp()) return 'Home-screen mode is active. This is true fullscreen.';
+  if (needsHomeScreenFullscreen()) return 'iPhone: add to Home Screen for true fullscreen.';
+  if (hasNativeFullscreen()) return 'Fullscreen hides the browser bars on this device.';
+  return 'Fullscreen fills the screen on this device.';
+}
+
 function notify(): void {
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
@@ -88,11 +127,75 @@ export function setPseudoFullscreen(active: boolean): boolean {
   return active;
 }
 
+function closeGuide(): void {
+  document.getElementById(GUIDE_ID)?.remove();
+}
+
+function showGuide(onImmersive: () => void): void {
+  closeGuide();
+  const sheet = document.createElement('div');
+  sheet.id = GUIDE_ID;
+  sheet.className = 'fs-sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  sheet.setAttribute('aria-label', 'True fullscreen on iPhone');
+  sheet.innerHTML = `
+    <div class="fs-sheet-card">
+      <div class="fs-sheet-title">TRUE FULLSCREEN ON IPHONE</div>
+      <p class="fs-sheet-copy">
+        iPhone Safari does not let a web page hide its URL box. Apple only gives
+        fullscreen to video. The one real fix is to open Starfall from your
+        Home Screen.
+      </p>
+      <div class="fs-steps">
+        <div class="fs-step"><span class="fs-step-num">1</span><span>Tap the <strong>Share</strong> button in Safari.</span></div>
+        <div class="fs-step"><span class="fs-step-num">2</span><span>Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</span></div>
+        <div class="fs-step"><span class="fs-step-num">3</span><span>Open <strong>STARFALL</strong> from the Home Screen. It starts with no bars at all.</span></div>
+      </div>
+      <div class="fs-sheet-actions">
+        <button type="button" class="fs-sheet-btn" data-fs-guide-close>GOT IT</button>
+        <button type="button" class="fs-sheet-btn is-quiet" data-fs-guide-immersive>USE IMMERSIVE MODE</button>
+      </div>
+      <p class="fs-sheet-note">Immersive mode fills the visible screen, but Safari's bars stay. The Home Screen app is the only true fullscreen on iPhone.</p>
+    </div>
+  `;
+  sheet.querySelector<HTMLButtonElement>('[data-fs-guide-immersive]')?.addEventListener('click', () => {
+    closeGuide();
+    onImmersive();
+  });
+  sheet.querySelector<HTMLButtonElement>('[data-fs-guide-close]')?.addEventListener('click', closeGuide);
+  sheet.addEventListener('click', (e) => {
+    if (e.target === sheet) closeGuide();
+  });
+  document.body.appendChild(sheet);
+}
+
+function requestOn(target: FullscreenElement): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (ok: boolean): void => resolve(ok);
+    try {
+      if (target.requestFullscreen) {
+        target
+          .requestFullscreen({ navigationUI: 'hide' })
+          .then(() => done(true))
+          .catch(() => done(false));
+      } else if (target.webkitRequestFullscreen) {
+        Promise.resolve(target.webkitRequestFullscreen()).then(() => done(true)).catch(() => done(false));
+      } else if (target.msRequestFullscreen) {
+        Promise.resolve(target.msRequestFullscreen()).then(() => done(true)).catch(() => done(false));
+      } else {
+        done(false);
+      }
+    } catch {
+      done(false);
+    }
+  });
+}
+
 /** Enters or exits fullscreen. Returns the state after the attempt. */
 export async function toggleFullscreen(): Promise<boolean> {
   if (typeof document === 'undefined') return false;
   const doc = fullscreenDoc();
-  const root = document.documentElement as FullscreenElement;
 
   // Exit path: native first, then the CSS mode.
   if (isFullscreen()) {
@@ -108,22 +211,16 @@ export async function toggleFullscreen(): Promise<boolean> {
     return isFullscreen();
   }
 
-  // Enter path: try the real API, then fall back to immersive CSS.
-  let nativeOk = false;
-  try {
-    if (root.requestFullscreen) {
-      await root.requestFullscreen({ navigationUI: 'hide' });
-      nativeOk = Boolean(doc.fullscreenElement);
-    } else if (root.webkitRequestFullscreen) {
-      await root.webkitRequestFullscreen();
-      nativeOk = Boolean(doc.webkitFullscreenElement);
-    } else if (root.msRequestFullscreen) {
-      await root.msRequestFullscreen();
-      nativeOk = Boolean(doc.msFullscreenElement);
-    }
-  } catch {
-    nativeOk = false;
+  // iPhone Safari: offer the only true fullscreen path, plus immediate
+  // immersive mode. Do not pretend that CSS enlarges the browser window.
+  if (needsHomeScreenFullscreen()) {
+    showGuide(() => setPseudoFullscreen(true));
+    return false;
   }
+
+  // Enter path: try the real API, then fall back to immersive CSS.
+  const target = (document.getElementById('app') ?? document.documentElement) as FullscreenElement;
+  const nativeOk = hasNativeFullscreen() ? await requestOn(target) : false;
 
   if (!nativeOk) {
     setPseudoFullscreen(true);
